@@ -94,6 +94,17 @@ Run `./scripts/verify-build.sh` to repeat the build comparison and serial checks
 - [ ] **Isolate package code.** Run commands from packages in their own Linux process unless the package is configured as trusted.
 - [ ] **Verify the lifecycle.** Install a sample package and call its command from all three interfaces. Remove it and check that the command is gone. A package with a modified file is rejected.
 
+## x86 — USB boot on a 2018 Huawei MateBook X Pro
+
+This milestone is separate from the version numbers. It can start once v0.5 is done and does not block the others. Hardware details come from the 2018 model's common configuration and must be confirmed with `lspci` and `lsusb` from a live USB.
+
+- [ ] **Build for x86_64.** Parameterise `build.sh` and `scripts/inputs.lock` by architecture: Bun `bun-linux-x64-musl`, x86_64 Alpine packages for musl and the C++ runtime, Zig for `x86_64-linux-musl`, and Alpine's `lts` kernel instead of `virt`. Keep the ARM64 build unchanged. Two clean x86_64 builds must produce identical bytes.
+- [ ] **Make a bootable USB image.** Build a disk image with one FAT32 EFI partition. It contains `EFI/BOOT/BOOTX64.EFI`, the kernel as an EFI stub with the initramfs and the command line `console=tty0 rdinit=/init` built in, so no bootloader is needed. Write the image to a stick with one documented command.
+- [ ] **Boot the image under emulation.** Boot the same image file in QEMU x86_64 with OVMF and a USB storage device. Run the release checks over serial, then power off; QEMU must exit with status 0.
+- [ ] **Boot the laptop.** With Secure Boot disabled (F2) and the stick in the USB-A port (F12 to choose it), the EFI framebuffer shows the `effect:/ #` prompt, the internal keyboard works through `i8042`, and `services`, `ps` and `free` run. `poweroff` turns the laptop off. Record the result with a photo or a transcript, since this check is manual.
+- [ ] **Load drivers from the service graph.** Add a `modules` service that loads kernel modules with `finit_module(2)` before the services that need them. Ship `i915` with the `i915/kbl_dmc` firmware for a native console on the 3000×2000 display, with a larger console font, and the USB modules (`xhci_pci`, `usb_storage`, `sd_mod`, `vfat`) so the running system can read the stick. `services` reports a module that fails to load, and the shell still starts.
+- [ ] **Prepare the network.** Ship `iwlwifi` with the Intel Wireless-AC 8265 firmware, so the network service of v0.5 can bring up the laptop's interface. The NVIDIA MX150 and the touchpad are out of scope.
+
 ## v1.0 — Effect-native Linux distribution
 
 - [ ] **Boot from persistent storage.** Mount a root filesystem from a virtio block device and switch to it from the initramfs. An installer prepares the disk.
