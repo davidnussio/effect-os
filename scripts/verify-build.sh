@@ -31,15 +31,29 @@ mkdir "$second/inspect"
   [[ $description == "ELF 64-bit LSB "*"executable, ARM aarch64,"* ]]
 )
 expect scripts/smoke.exp
-echo 'Guest smoke checks passed. Serial transcript saved in build/smoke.log.'
+echo 'Release image checks passed, including guest poweroff. Serial transcript saved in build/smoke.log.'
 
-# Linux unpacks concatenated initramfs archives in order. Replace the empty
-# /sys directory with a dangling symlink to exercise ENOENT in the same ELF.
-mkdir "$second/overlay"
-ln -s /absent-sys-mountpoint "$second/overlay/sys"
-(
-  cd "$second/overlay"
-  /usr/bin/tar --format=newc --uid 0 --gid 0 -cf - sys
-) | gzip -n >> "$second/initramfs.cpio.gz"
-EFFECTOS_INITRD="$second/initramfs.cpio.gz" expect scripts/smoke.exp failed-mount
+# Linux unpacks concatenated initramfs archives in order. Each test image is a
+# copy of the release archive followed by an overlay.
+test_image() {
+  local name=$1 overlay=$2
+  cp "$second/initramfs.cpio.gz" "$second/$name.cpio.gz"
+  (
+    cd "$overlay"
+    /usr/bin/tar --format=newc --uid 0 --gid 0 -cf - *
+  ) | gzip -n >> "$second/$name.cpio.gz"
+}
+
+mkdir -p "$second/supervision/test"
+install -m 0755 build/test-helper "$second/supervision/test/helper"
+test_image supervision "$second/supervision"
+EFFECTOS_INITRD="$second/supervision.cpio.gz" expect scripts/smoke.exp supervision
+echo 'Supervision checks passed. Serial transcript saved in build/supervision.log.'
+
+# Replace the empty /sys directory with a dangling symlink to exercise ENOENT
+# in the same ELF.
+mkdir "$second/broken-sys"
+ln -s /absent-sys-mountpoint "$second/broken-sys/sys"
+test_image mount-failure "$second/broken-sys"
+EFFECTOS_INITRD="$second/mount-failure.cpio.gz" expect scripts/smoke.exp failed-mount
 echo 'Failed mount diagnostic verified. Serial transcript saved in build/mount-failure.log.'

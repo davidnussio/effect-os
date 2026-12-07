@@ -1,10 +1,21 @@
 #!/usr/bin/expect -f
 # Drive the same serial console as the interactive launcher.
+#   smoke.exp               release image: shell, mounts, EOF, poweroff
+#   smoke.exp supervision   test image: child status, reaping, SIGINT, SIGKILL
+#   smoke.exp failed-mount  test image: mount error, shell, poweroff
 cd [file join [file dirname [info script]] ..]
-set failed_mount [expr {$argv eq "failed-mount"}]
-set transcript [expr {$failed_mount ? "build/mount-failure.log" : "build/smoke.log"}]
-log_file -noappend $transcript
-set deadline [expr {[clock seconds] + 45}]
+set mode [expr {$argv eq "" ? "release" : $argv}]
+array set transcripts {
+  release build/smoke.log
+  supervision build/supervision.log
+  failed-mount build/mount-failure.log
+}
+if {![info exists transcripts($mode)]} {
+  puts stderr "Unknown mode: $mode"
+  exit 2
+}
+log_file -noappend $transcripts($mode)
+set deadline [expr {[clock seconds] + 60}]
 spawn -noecho ./boot.sh
 
 proc fail {message} {
@@ -14,9 +25,12 @@ proc fail {message} {
   catch {wait}
   exit 1
 }
-proc need {value} {
+proc remaining {} {
   global deadline
-  set timeout [expr {max(0, $deadline - [clock seconds])}]
+  return [expr {max(0, $deadline - [clock seconds])}]
+}
+proc need {value} {
+  set timeout [remaining]
   expect {
     -re {Kernel panic|Attempted to kill init|Initramfs unpacking failed} { fail "Kernel boot error on serial console" }
     -exact $value { return }
@@ -24,22 +38,46 @@ proc need {value} {
     eof { fail "Guest ended before <$value>" }
   }
 }
+# Returns the first capture group of pattern.
+proc need_match {pattern} {
+  set timeout [remaining]
+  expect {
+    -re {Kernel panic|Attempted to kill init} { fail "Kernel boot error on serial console" }
+    -re $pattern { return $expect_out(1,string) }
+    timeout { fail "Timed out waiting for /$pattern/" }
+    eof { fail "Guest ended before /$pattern/" }
+  }
+}
 proc command {line prompt args} {
   send -- "$line\r"
   foreach value $args { need $value }
   need $prompt
 }
+# The guest must power itself off: QEMU then exits on its own with status 0.
+proc expect_poweroff {} {
+  need "EffectOS init: powering off"
+  set timeout [remaining]
+  expect {
+    -re {Kernel panic|Attempted to kill init} { fail "Kernel error during shutdown" }
+    eof {}
+    timeout { fail "QEMU did not exit after guest poweroff" }
+  }
+  set status [wait]
+  if {[lrange $status 2 end] ne {0 0}} { fail "QEMU exited unexpectedly: $status" }
+}
 
-proc shell_checks {} {
+set root "effect:/ # "
+
+proc release_checks {} {
+  global root
   need "Welcome to EffectOS v0.2-dev"
   need "Bun 1.4.5\r"
   need "PID: 1\r"
   need "/proc/1/exe -> /init\r"
-  set root "effect:/ # "
   set procdir "effect:/proc # "
   need $root
   command "pid" $root "PID: 1\r"
-  command "help" $root "ls cd cat pwd pid help exit"
+  command "help" $root "ls cd cat pwd pid run help exit poweroff\r"
   command "cd /proc" $procdir
   command "pwd" $procdir "/proc\r"
   command "cat /proc/sys/kernel/osrelease" $procdir "7.3.7-1-virt\r"
@@ -48,21 +86,57 @@ proc shell_checks {} {
   command "cat /proc/mounts" $root "proc /proc proc " "sysfs /sys sysfs " "devtmpfs /dev devtmpfs "
   command "cat /sys/class/tty/console/dev" $root "5:1\r"
   command "cat /etc/os-release" $root {NAME="EffectOS"}
+  command "ls /test" $root "ENOENT"
   command "exit" $root "Cannot terminate PID 1"
+  # Ctrl+D ends the session. Init stays alive and opens a new one.
+  send -- "\004"
+  need "EffectOS init: shell session ended"
+  need "EffectOS init: restarting shell"
+  need "Welcome to EffectOS v0.2-dev"
+  need $root
+  command "pid" $root "PID: 1\r"
+  send -- "poweroff\r"
+  need "EffectOS init: SIGTERM received, shutting down"
+  expect_poweroff
 }
-if {$failed_mount} {
-  need "mount sysfs on /sys failed (errno 2)"
-} else {
-  shell_checks
+
+proc supervision_checks {} {
+  global root
+  need $root
+  # Bun reaps its own child and reports the status.
+  command "run /test/helper exit 7" $root "/test/helper exited with status 7\r"
+  # The orphan is adopted by PID 1 and must be reaped after it exits.
+  send -- "run /test/helper orphan 2\r"
+  set orphan [need_match {\norphan ([0-9]+)\r}]
+  need "/test/helper exited with status 0\r"
+  need $root
+  send -- "cat /proc/$orphan/stat\r"
+  need_match "$orphan \\(helper\\) (\[RS\]) 1 "
+  need $root
+  sleep 3
+  command "cat /proc/$orphan/stat" $root "ENOENT"
+  # This orphan ignores SIGTERM, so shutdown must escalate to SIGKILL.
+  send -- "run /test/helper orphan 60 stubborn\r"
+  need_match {\norphan ([0-9]+)\r}
+  need $root
+  send -- "run /test/helper kill 2 1\r"
+  need "EffectOS init: SIGINT received, shutting down"
+  need "EffectOS init: processes still running after 3000 ms, sending SIGKILL"
+  expect_poweroff
 }
-send -- "\001x"
-set timeout 5
-expect {
-  eof {}
-  timeout { fail "QEMU did not exit" }
+
+proc failed_mount_checks {} {
+  global root
+  need "EffectOS init: mount sysfs on /sys failed (errno 2)"
+  need $root
+  command "pid" $root "PID: 1\r"
+  send -- "poweroff\r"
+  need "EffectOS init: SIGTERM received, shutting down"
+  expect_poweroff
 }
-set status [wait]
-if {[lrange $status 2 end] ne {0 0}} {
-  puts stderr "QEMU exited unexpectedly: $status"
-  exit 1
+
+switch -- $mode {
+  release { release_checks }
+  supervision { supervision_checks }
+  failed-mount { failed_mount_checks }
 }

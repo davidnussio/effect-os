@@ -6,3 +6,41 @@
 int effectos_mount(const char *filesystem, const char *target) {
     return mount(filesystem, target, filesystem, 0, NULL) == 0 ? 0 : errno;
 }
+
+#include <signal.h>
+#include <sys/reboot.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+// Positive PIDs only. Bun owns the exit status of its registered children.
+int effectos_reap(int pid) {
+    if (getpid() != 1 || pid <= 1) return EINVAL;
+    int result;
+    do {
+        result = waitpid(pid, NULL, WNOHANG);
+    } while (result < 0 && errno == EINTR);
+    return result < 0 && errno != ECHILD ? errno : 0;
+}
+
+// Probe for remaining children without consuming a Bun-managed status.
+int effectos_children_pending(void) {
+    siginfo_t info;
+    int result;
+    do {
+        result = waitid(P_ALL, 0, &info, WEXITED | WNOHANG | WNOWAIT);
+    } while (result < 0 && errno == EINTR);
+    if (result == 0) return 1;
+    return errno == ECHILD ? 0 : -errno;
+}
+
+int effectos_stop_children(int force) {
+    if (getpid() != 1) return EPERM;
+    if (kill(-1, force ? SIGKILL : SIGTERM) == 0 || errno == ESRCH) return 0;
+    return errno;
+}
+
+int effectos_poweroff(void) {
+    if (getpid() != 1) return EPERM;
+    sync();
+    return reboot(RB_POWER_OFF) == -1 ? errno : 0;
+}

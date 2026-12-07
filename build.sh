@@ -47,6 +47,10 @@ tar -xf "$cache/zig-aarch64-macos-0.15.2.tar.xz" -C "$work"
 ZIG_GLOBAL_CACHE_DIR="$cache/zig" "$work/zig-aarch64-macos-0.15.2/zig" cc \
   -target aarch64-linux-musl -shared -fPIC -Os -s native/linux.c \
   -o "$root/lib/libeffectos.so"
+# Static guest test helper, kept outside the release rootfs.
+ZIG_GLOBAL_CACHE_DIR="$cache/zig" "$work/zig-aarch64-macos-0.15.2/zig" cc \
+  -target aarch64-linux-musl -static -Os -s native/test-helper.c \
+  -o "$work/test-helper"
 
 cp -R src package.json bun.lock tsconfig.json "$work/project/"
 (
@@ -72,7 +76,7 @@ printf '%s\n' 'NAME="EffectOS"' 'VERSION="0.2-dev"' > "$root/etc/os-release"
 
 cp "$cache/vmlinuz-virt-7.3.7-1" "$work/vmlinuz-virt"
 (cd "$work" && shasum -a 256 vmlinuz-virt initramfs.cpio.gz > SHA256SUMS)
-for artifact in vmlinuz-virt initramfs.cpio.gz SHA256SUMS; do
+for artifact in vmlinuz-virt initramfs.cpio.gz SHA256SUMS test-helper; do
   mv "$work/$artifact" "$out/$artifact"
 done
 cat "$out/SHA256SUMS"
