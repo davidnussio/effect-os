@@ -11,6 +11,16 @@ for artifact in vmlinuz-virt initramfs.cpio.gz; do
   cmp "build/$artifact" "$second/$artifact"
 done
 echo 'Both clean builds produced identical kernel and initramfs bytes.'
+
+mkdir "$second/inspect"
+(
+  cd "$second/inspect"
+  gzip -dc ../initramfs.cpio.gz | "$(brew --prefix cpio)/bin/cpio" -id init
+  [[ -f init && -x init && ! -L init ]]
+  description=$(file -b init)
+  echo "Archived /init: $description"
+  [[ $description == "ELF 64-bit LSB "*"executable, ARM aarch64,"* ]]
+)
 expect scripts/smoke.exp
 echo 'Guest smoke checks passed. Serial transcript saved in build/smoke.log.'
 

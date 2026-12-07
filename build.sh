@@ -58,14 +58,10 @@ cp -R src package.json bun.lock tsconfig.json "$work/project/"
   cd "$work/project"
   bun install --frozen-lockfile --ignore-scripts
   bun build src/init.ts --compile --target=bun-linux-arm64-musl \
-    --compile-executable-path="$runtime" --outfile="$root/effect-init"
+    --compile-executable-path="$runtime" --outfile="$root/init"
 )
 
-cat > "$root/init" <<'INIT'
-#!/bin/sh
-exec /effect-init
-INIT
-chmod 755 "$root/init" "$root/effect-init"
+chmod 755 "$root/init"
 printf '%s\n' 'NAME="EffectOS"' 'VERSION="0.2-dev"' > "$root/etc/os-release"
 
 # Normalize symlink times too. GNU cpio assigns synthetic inode and device numbers.

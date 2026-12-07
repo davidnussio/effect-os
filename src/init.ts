@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { readdir, readFile } from "node:fs/promises"
+import { readdir, readFile, readlink } from "node:fs/promises"
 import { createInterface } from "node:readline"
 import { LinuxLive, mountEarlyFilesystems } from "./linux"
 
@@ -57,7 +57,14 @@ const shell = Effect.gen(function* () {
 
   yield* print("\nWelcome to EffectOS v0.2-dev\n")
   yield* print(`Bun ${Bun.version}\n`)
-  yield* print(`PID: ${process.pid}\n\n`)
+  yield* print(`PID: ${process.pid}\n`)
+  if (process.pid === 1) {
+    yield* Effect.tryPromise(() => readlink("/proc/1/exe")).pipe(
+      Effect.flatMap(path => print(`/proc/1/exe -> ${path}\n`)),
+      Effect.catch(error => print(`Could not read /proc/1/exe: ${error}\n`))
+    )
+  }
+  yield* print("\n")
 
   while (true) {
     yield* print(`effect:${process.cwd()} # `)

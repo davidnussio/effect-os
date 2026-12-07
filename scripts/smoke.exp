@@ -34,6 +34,7 @@ proc shell_checks {} {
   need "Welcome to EffectOS v0.2-dev"
   need "Bun 1.4.5\r"
   need "PID: 1\r"
+  need "/proc/1/exe -> /init\r"
   set root "effect:/ # "
   set procdir "effect:/proc # "
   need $root
@@ -43,7 +44,7 @@ proc shell_checks {} {
   command "pwd" $procdir "/proc\r"
   command "cat /proc/sys/kernel/osrelease" $procdir "7.3.7-1-virt\r"
   command "cd /" $root
-  command "ls /" $root "effect-init\r"
+  command "ls /" $root "\ninit\r"
   command "cat /proc/mounts" $root "proc /proc proc " "sysfs /sys sysfs " "devtmpfs /dev devtmpfs "
   command "exit" $root "Cannot terminate PID 1"
 }
