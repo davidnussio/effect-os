@@ -1,6 +1,6 @@
 # EffectOS
 
-EffectOS is an experimental ARM64 Linux userspace built with Bun, TypeScript and Effect v4. Its v0.1 initramfs boots to a serial shell with Bun running as PID 1.
+EffectOS is an experimental ARM64 Linux userspace built with Bun, TypeScript and Effect v4. In the v0.2 development image, a two-line BusyBox init hands PID 1 to Bun. A TypeScript service mounts proc, sysfs and devtmpfs before the serial shell starts.
 
 ## Build and verify
 
@@ -12,7 +12,9 @@ From the repository root, reproduce and test the image with one command:
 ./scripts/verify-build.sh
 ```
 
-This builds twice from empty directories, compares the kernel and initramfs byte for byte, then boots Linux and exercises the shell over the serial console. The first run downloads the pinned native inputs and frozen Bun dependencies. Keep `build/cache/` to reuse them. See `build/SHA256SUMS` for the output hashes and `build/smoke.log` for the guest transcript.
+This builds twice from empty directories, compares the kernel and initramfs byte for byte, and boots Linux to check the mounts and shell. A second guest boot replaces the empty `/sys` mountpoint with a dangling symlink and checks the mount error. The serial transcripts are `build/smoke.log` and `build/mount-failure.log`.
+
+The first build downloads the pinned native inputs, including the Zig cross-compiler for the mount library, and installs frozen Bun dependencies. Keep `build/cache/` to reuse them. Output hashes are in `build/SHA256SUMS`. For host checks, run `bun install --frozen-lockfile`, `bun run typecheck` and `bun test`.
 
 For a single build and an interactive boot, run:
 

@@ -1,6 +1,7 @@
 import { Effect } from "effect"
 import { readdir, readFile } from "node:fs/promises"
 import { createInterface } from "node:readline"
+import { LinuxLive, mountEarlyFilesystems } from "./linux"
 
 const print = (message: string) =>
   Effect.sync(() => process.stdout.write(message))
@@ -54,7 +55,7 @@ const shell = Effect.gen(function* () {
 
   const lines = terminal[Symbol.asyncIterator]()
 
-  yield* print("\nWelcome to EffectOS v0.1\n")
+  yield* print("\nWelcome to EffectOS v0.2-dev\n")
   yield* print(`Bun ${Bun.version}\n`)
   yield* print(`PID: ${process.pid}\n\n`)
 
@@ -85,4 +86,17 @@ const shell = Effect.gen(function* () {
   }
 })
 
-await Effect.runPromise(shell)
+const init = Effect.gen(function* () {
+  if (process.pid === 1) {
+    yield* mountEarlyFilesystems.pipe(
+      Effect.provide(LinuxLive),
+      Effect.catch(error => Effect.gen(function* () {
+        yield* print(`EffectOS init: ${error}\n`)
+        yield* Effect.forever(Effect.sleep("1 hour"))
+      }))
+    )
+  }
+  yield* shell
+})
+
+await Effect.runPromise(init)

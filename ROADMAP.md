@@ -1,6 +1,6 @@
 # EffectOS roadmap
 
-The v0.1 build is reproducible and boots on Apple Silicon. The next step is to move the three early filesystem mounts into TypeScript while keeping the known-good rootfs. This lets a guest boot test isolate FFI and mount failures before the image layout changes.
+The v0.1 build is reproducible and boots on Apple Silicon. The v0.2 development image now mounts its three early filesystems from TypeScript. The next increment boots the compiled Bun ELF directly at `/init` with the same Alpine rootfs.
 
 ## v0.1 — Verified boot and reproducible build
 
@@ -8,11 +8,11 @@ The v0.1 build is reproducible and boots on Apple Silicon. The next step is to m
 - [x] Pin the ARM64 kernel, Bun compiler and target runtime, Alpine minirootfs and native libraries. Build twice from empty staging directories and compare the kernel and initramfs byte for byte.
 - [x] Boot the rebuilt image under QEMU/HVF. Confirm Bun 1.4.5 runs as PID 1 on Linux `7.3.7-1-virt`, exercise `ls`, `cd`, `cat`, `pwd`, `pid` and `help`, and verify proc, sysfs and devtmpfs in `/proc/mounts`.
 
-Run `./scripts/verify-build.sh` to repeat the build comparison and serial smoke test. For each increment below, boot the candidate on native ARM64 QEMU/HVF, keep its serial transcript, and preserve the v0.1 baseline separately.
+Run `./scripts/verify-build.sh` to repeat the build comparison and serial checks for the current candidate. For each increment below, boot the candidate on native ARM64 QEMU/HVF, keep its serial transcript, and preserve the v0.1 baseline separately.
 
 ## v0.2 — Boot Bun directly as Linux init
 
-- [ ] **Move early mounts into an Effect service.** Define the Linux service with Effect v4’s `Context.Service` and supply its live implementation through a Layer at the init entry point. Keep `bun:ffi` declarations, pointer lifetimes and errno capture inside the service. Use a small ARM64 musl shared library where a call must capture errno immediately. Reduce the existing bootstrap to `exec /effect-init`. Have TypeScript mount proc, sysfs and devtmpfs before starting the shell. Verify each mount in the running guest and exercise a failed mount to check the operation, target and errno in the diagnostic.
+- [x] **Move early mounts into an Effect service.** The bootstrap runs `exec /effect-init`. The init entry point supplies the Linux service through a Layer. Its ARM64 musl helper returns errno directly to the FFI call. The guest serial check verified proc, sysfs and devtmpfs in `/proc/mounts`. A second boot with a dangling `/sys` mountpoint reported `mount sysfs on /sys failed (errno 2)`.
 - [ ] **Boot the compiled Bun ELF at `/init`.** Keep the full rootfs for this boot. Check the archive entry is an executable AArch64 ELF, confirm `/proc/1/exe` resolves to `/init`, and exercise the serial shell.
 - [ ] **Remove the Alpine minirootfs and BusyBox.** Assemble an initramfs from an empty tree containing `/init`, its pinned loader and shared libraries, mountpoints, an early `/dev/console` and required configuration. Encode device metadata in the archive so the build runs without host root privileges. Check the archive against that file list, including symlink targets. Boot it and verify the mounts and console with all external Linux commands removed.
 - [ ] **Supervise PID 1 and test shutdown.** Give init ownership of signal subscriptions, shell lifetime and shutdown ordering. Define TERM and INT behavior and keep PID 1 alive through shell EOF and recoverable failures. Coordinate with Bun’s child-status handling before adding a nonblocking reaper for adopted children. Handle coalesced SIGCHLD notifications, interrupted waits and the no-children case.

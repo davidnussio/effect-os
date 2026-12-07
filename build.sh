@@ -48,6 +48,11 @@ tar -xpf "$cache/alpine-minirootfs-3.25.0-aarch64.tar.gz" -C "$root"
 tar -xpf "$cache/libgcc-15.2.0-r9.apk" -C "$root" usr/lib/libgcc_s.so.1
 tar -xpf "$cache/libstdc++-15.2.0-r9.apk" -C "$root" usr/lib/libstdc++.so.6 usr/lib/libstdc++.so.6.0.34
 
+tar -xf "$cache/zig-aarch64-macos-0.15.2.tar.xz" -C "$work"
+ZIG_GLOBAL_CACHE_DIR="$cache/zig" "$work/zig-aarch64-macos-0.15.2/zig" cc \
+  -target aarch64-linux-musl -shared -fPIC -Os -s native/linux.c \
+  -o "$root/lib/libeffectos.so"
+
 cp -R src package.json bun.lock tsconfig.json "$work/project/"
 (
   cd "$work/project"
@@ -58,14 +63,10 @@ cp -R src package.json bun.lock tsconfig.json "$work/project/"
 
 cat > "$root/init" <<'INIT'
 #!/bin/sh
-export PATH=/bin:/sbin:/usr/bin:/usr/sbin
-mount -t proc proc /proc || exit 1
-mount -t sysfs sysfs /sys || exit 1
-mount -t devtmpfs devtmpfs /dev || exit 1
 exec /effect-init
 INIT
 chmod 755 "$root/init" "$root/effect-init"
-printf '%s\n' 'NAME="EffectOS"' 'VERSION="0.1"' > "$root/etc/os-release"
+printf '%s\n' 'NAME="EffectOS"' 'VERSION="0.2-dev"' > "$root/etc/os-release"
 
 # Normalize symlink times too. GNU cpio assigns synthetic inode and device numbers.
 (

@@ -1,4 +1,5 @@
 # sha256  cache filename  source URL
+3cc2bab367e185cdfb27501c4b30b1b0653c28d9f73df8dc91488e66ece5fa6b  zig-aarch64-macos-0.15.2.tar.xz  https://ziglang.org/download/0.15.2/zig-aarch64-macos-0.15.2.tar.xz
 fac19d8a244a8bf921081ff993c299220f9eafe2410343cc9c217a745eeeaa43  vmlinuz-virt-7.3.7-1  https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/aarch64/netboot-3.25.0/vmlinuz-virt
 d5b86450b26f7c28fd3a9384615e5b7054d1fb16addcabd8444478598dfb7672  alpine-minirootfs-3.25.0-aarch64.tar.gz  https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/aarch64/alpine-minirootfs-3.25.0-aarch64.tar.gz
 d6f0e4e381dc6b91d80d5d9b4754737d31b91397e708a02709eb4bec4fc0c30d  libgcc-15.2.0-r9.apk  https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/libgcc-15.2.0-r9.apk
