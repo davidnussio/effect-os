@@ -1,0 +1,56 @@
+#!/usr/bin/expect -f
+# Drive the same serial console as the interactive launcher.
+cd [file join [file dirname [info script]] ..]
+log_file -noappend build/smoke.log
+set deadline [expr {[clock seconds] + 45}]
+spawn -noecho ./boot.sh
+
+proc fail {message} {
+  puts stderr $message
+  catch {exec kill -TERM [exp_pid]}
+  catch {close}
+  catch {wait}
+  exit 1
+}
+proc need {value} {
+  global deadline
+  set timeout [expr {max(0, $deadline - [clock seconds])}]
+  expect {
+    -re {Kernel panic|Attempted to kill init} { fail "Kernel panic on serial console" }
+    -exact $value { return }
+    timeout { fail "Timed out waiting for <$value>" }
+    eof { fail "Guest ended before <$value>" }
+  }
+}
+proc command {line prompt args} {
+  send -- "$line\r"
+  foreach value $args { need $value }
+  need $prompt
+}
+
+need "Welcome to EffectOS v0.1"
+need "Bun 1.4.5\r"
+need "PID: 1\r"
+set root "effect:/ # "
+set procdir "effect:/proc # "
+need $root
+command "pid" $root "PID: 1\r"
+command "help" $root "ls cd cat pwd pid help exit"
+command "cd /proc" $procdir
+command "pwd" $procdir "/proc\r"
+command "cat /proc/sys/kernel/osrelease" $procdir "7.3.7-1-virt\r"
+command "cd /" $root
+command "ls /" $root "effect-init\r"
+command "cat /proc/mounts" $root "proc /proc proc " "sysfs /sys sysfs " "devtmpfs /dev devtmpfs "
+command "exit" $root "Cannot terminate PID 1"
+send -- "\001x"
+set timeout 5
+expect {
+  eof {}
+  timeout { fail "QEMU did not exit" }
+}
+set status [wait]
+if {[lrange $status 2 end] ne {0 0}} {
+  puts stderr "QEMU exited unexpectedly: $status"
+  exit 1
+}
