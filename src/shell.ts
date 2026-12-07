@@ -120,7 +120,7 @@ const session = (open: () => NodeJS.ReadableStream) => Effect.scoped(Effect.gen(
 
   const lines = terminal[Symbol.asyncIterator]()
 
-  yield* print("\nWelcome to EffectOS v0.3-dev\n")
+  yield* print("\nWelcome to EffectOS v0.5-dev\n")
   yield* print(`Bun ${Bun.version}\n`)
   yield* print(`PID: ${process.pid}\n`)
   if (process.pid === 1) {

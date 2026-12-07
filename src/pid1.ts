@@ -1,6 +1,8 @@
-import { Cause, Clock, Context, Deferred, Effect, Exit, Fiber, Layer, Queue, Scope } from "effect"
+import { Cause, Clock, Context, Deferred, Effect, Exit, Layer, Queue, Scope } from "effect"
 import { writeSync } from "node:fs"
-import { Linux, LinuxLive, mountEarlyFilesystems } from "./linux"
+import { Linux, LinuxLive } from "./linux"
+import { Procfs } from "./procfs"
+import { define, makeManager, ServiceGraph, ServiceManager } from "./services"
 
 export type ShutdownSignal = "SIGTERM" | "SIGINT"
 export type InitSignal = ShutdownSignal | "SIGCHLD"
@@ -13,7 +15,7 @@ export class Power extends Context.Service<Power, {
 }>()("effect-os/Power") {}
 
 // PID 1 owns every signal subscription. Linux delivers only the signals init
-// has a handler for, so TERM and INT do nothing until this service subscribes.
+// has a handler for, so TERM and INT do nothing until a service subscribes.
 export class Signals extends Context.Service<Signals, {
   readonly subscribe: (
     signals: ReadonlyArray<InitSignal>,
@@ -32,7 +34,20 @@ export const SignalsLive = Layer.succeed(Signals, Signals.of({
   ).pipe(Effect.asVoid)
 }))
 
-export interface InitPolicy {
+/** Completed once, by a signal or by the poweroff command. Init then releases the services. */
+export class ShutdownRequest extends Context.Service<ShutdownRequest, Deferred.Deferred<ShutdownReason>>()(
+  "effect-os/ShutdownRequest"
+) {}
+
+/** One notification per batch of SIGCHLDs, which Linux may coalesce. */
+export class ChildExits extends Context.Service<ChildExits, Queue.Queue<void>>()("effect-os/ChildExits") {}
+
+export interface InitOptions {
+  readonly kernel: Layer.Layer<Linux, unknown>
+  readonly signals: Layer.Layer<Signals>
+  readonly procfs: Layer.Layer<Procfs>
+  /** One shell session. The shell service starts a new one when it ends. */
+  readonly session: Effect.Effect<void, unknown>
   /** Time between SIGTERM and SIGKILL for the remaining processes. */
   readonly termGraceMillis: number
   /** Time allowed after SIGKILL before init powers off anyway. */
@@ -40,122 +55,169 @@ export interface InitPolicy {
   readonly pollMillis: number
   /** Minimum time between two shell sessions. */
   readonly respawnMillis: number
-  /** Reaper sweep without a SIGCHLD. The timer also keeps Bun's event loop alive. */
+  /** Reaper sweep without a SIGCHLD. */
   readonly sweepMillis: number
-  readonly log: (message: string) => Effect.Effect<void>
+  readonly restartLimit: number
+  readonly restartDelayMillis: number
+  readonly log: (service: string, message: string) => Effect.Effect<void>
 }
 
-export const defaultPolicy: InitPolicy = {
+export const defaultOptions = {
+  kernel: LinuxLive,
+  signals: SignalsLive,
+  procfs: Procfs.layer(),
   termGraceMillis: 3000,
   killGraceMillis: 1000,
   pollMillis: 50,
   respawnMillis: 1000,
   sweepMillis: 10_000,
+  restartLimit: 5,
+  restartDelayMillis: 100,
   // Synchronous, so the last lines reach the console before reboot(2) powers off.
-  log: message => Effect.sync(() => { writeSync(1, `EffectOS init: ${message}\n`) })
-}
+  log: (service: string, message: string) => Effect.sync(() => { writeSync(1, `EffectOS ${service}: ${message}\n`) })
+} satisfies Omit<InitOptions, "session">
 
 const describe = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause)
   return error instanceof Error ? error.message : String(error)
 }
 
+const mount = (name: string, filesystem: string, target: string) => define({
+  name,
+  description: `Mount ${filesystem} on ${target}`,
+  dependencies: ["kernel"],
+  layer: Layer.effectDiscard(Effect.gen(function* () {
+    const linux = yield* Linux
+    yield* linux.mount(filesystem, target)
+  }))
+})
+
+/** Stops every process: SIGTERM, a grace period, then SIGKILL for the rest. */
+const stopProcesses = (options: InitOptions) => Effect.gen(function* () {
+  const linux = yield* Linux
+  const log = (message: string) => options.log("processes", message)
+  const reap = linux.reapAdopted.pipe(Effect.catchCause(cause => log(`reaper: ${describe(cause)}`)))
+  // Returns true when init has no children left, either running or exited.
+  const drain = (timeoutMillis: number) => Effect.gen(function* () {
+    const deadline = (yield* Clock.currentTimeMillis) + timeoutMillis
+    while (true) {
+      yield* reap
+      const pending = yield* linux.childrenPending.pipe(Effect.catch(error => log(error.message).pipe(Effect.as(true))))
+      if (!pending) return true
+      if ((yield* Clock.currentTimeMillis) >= deadline) return false
+      yield* Effect.sleep(options.pollMillis)
+    }
+  })
+  const signalAll = (force: boolean) => linux.stopChildren(force).pipe(Effect.catch(error => log(error.message)))
+
+  yield* signalAll(false)
+  if (!(yield* drain(options.termGraceMillis))) {
+    yield* log(`still running after ${options.termGraceMillis} ms, sending SIGKILL`)
+    yield* signalAll(true)
+    if (!(yield* drain(options.killGraceMillis))) yield* log("some processes did not exit")
+  }
+})
+
+/**
+ * The services of PID 1, in start order. Shutdown releases them in reverse:
+ * the shell closes, every process stops, and releasing `power` powers off.
+ */
+export const initGraph = (options: InitOptions) => ServiceGraph.make<ShutdownRequest | ServiceManager>()
+  .add(define({ name: "kernel", description: "Native Linux calls through FFI", dependencies: [], layer: options.kernel }))
+  .add(define({ name: "signals", description: "Signal subscriptions of PID 1", dependencies: [], layer: options.signals }))
+  .add(define({
+    name: "power",
+    description: "Shutdown on SIGTERM, SIGINT or poweroff; powers off when released",
+    dependencies: ["kernel", "signals"],
+    layer: Layer.effect(Power, Effect.gen(function* () {
+      const linux = yield* Linux
+      const signals = yield* Signals
+      const shutdown = yield* ShutdownRequest
+      yield* signals.subscribe(["SIGTERM", "SIGINT"], signal => {
+        if (signal !== "SIGCHLD") Deferred.doneUnsafe(shutdown, Effect.succeed(signal))
+      })
+      // Every service started after power is released before this runs.
+      yield* Effect.addFinalizer(() => options.log("power", "powering off").pipe(
+        Effect.andThen(linux.poweroff),
+        Effect.catch(error => options.log("power", error.message))
+      ))
+      return Power.of({ poweroff: Deferred.succeed(shutdown, "poweroff").pipe(Effect.andThen(Effect.never)) })
+    }))
+  }))
+  .add(mount("mount-proc", "proc", "/proc"))
+  .add(mount("mount-sys", "sysfs", "/sys"))
+  .add(mount("mount-dev", "devtmpfs", "/dev"))
+  .add(define({ name: "procfs", description: "Reads /proc", dependencies: ["mount-proc"], layer: options.procfs }))
+  .add(define({
+    name: "processes",
+    description: "Reaps adopted children; stops every process when released",
+    dependencies: ["kernel", "signals", "mount-proc"],
+    layer: Layer.effect(ChildExits, Effect.gen(function* () {
+      const signals = yield* Signals
+      const exits = yield* Queue.sliding<void>(1)
+      yield* signals.subscribe(["SIGCHLD"], () => Queue.offerUnsafe(exits, undefined))
+      yield* Effect.addFinalizer(() => stopProcesses(options))
+      return exits
+    })),
+    run: Effect.gen(function* () {
+      const linux = yield* Linux
+      const exits = yield* ChildExits
+      const reap = linux.reapAdopted.pipe(Effect.catchCause(cause => options.log("processes", `reaper: ${describe(cause)}`)))
+      // Each sweep reaps every exited adopted child, so one queued notification is enough.
+      yield* Effect.all([
+        Effect.forever(Effect.andThen(Queue.take(exits), reap)),
+        Effect.forever(Effect.andThen(Effect.sleep(options.sweepMillis), reap))
+      ], { concurrency: "unbounded", discard: true })
+    })
+  }))
+  .add(define({
+    name: "shell",
+    description: "Serial console shell, restarted when a session ends",
+    dependencies: ["procfs", "power", "processes"],
+    layer: Layer.empty,
+    run: Effect.forever(Effect.gen(function* () {
+      const started = yield* Clock.currentTimeMillis
+      const exit = yield* Effect.exit(options.session)
+      yield* options.log("shell", Exit.isSuccess(exit) ? "session ended" : `session failed: ${describe(exit.cause)}`)
+      const elapsed = (yield* Clock.currentTimeMillis) - started
+      if (elapsed < options.respawnMillis) yield* Effect.sleep(options.respawnMillis - elapsed)
+      yield* options.log("shell", "restarting")
+    }))
+  }))
+
 // Keeps PID 1 running when nothing else holds Bun's event loop open.
 const idle = Effect.forever(Effect.sleep("1 hour"))
 
 /**
- * Runs shell sessions until SIGTERM or SIGINT, then stops every process and
- * powers off. A shell that ends or fails is restarted. On real hardware the
- * returned Effect completes only if poweroff succeeds, which never returns.
+ * Starts the init services and waits for a shutdown request, then releases
+ * them in reverse order. On real hardware releasing `power` never returns.
  */
-export const supervise = <E, R>(session: Effect.Effect<void, E, R>, options: Partial<InitPolicy> = {}) =>
-  Effect.scoped(Effect.gen(function* () {
-    const policy = { ...defaultPolicy, ...options }
-    const { log } = policy
-    const linux = yield* Linux
-    const signals = yield* Signals
+export const boot = (options: InitOptions) => Effect.scoped(Effect.gen(function* () {
+  yield* Effect.forkScoped(idle)
+  const shutdown = yield* Deferred.make<ShutdownReason>()
+  const manager = yield* makeManager(options)
+  const services = yield* Scope.make()
+  const base = Context.make(ShutdownRequest, shutdown).pipe(Context.add(ServiceManager, manager.service))
+  yield* manager.start(initGraph(options), base).pipe(Effect.provideService(Scope.Scope, services))
 
-    const shutdown = yield* Deferred.make<ShutdownReason>()
-    // Linux coalesces pending SIGCHLDs, and each sweep reaps every exited
-    // adopted child, so one queued notification is enough.
-    const childEvents = yield* Queue.sliding<void>(1)
-    yield* signals.subscribe(["SIGTERM", "SIGINT", "SIGCHLD"], signal => {
-      if (signal === "SIGCHLD") Queue.offerUnsafe(childEvents, undefined)
-      else Deferred.doneUnsafe(shutdown, Effect.succeed(signal))
-    })
+  const reason = yield* Deferred.await(shutdown)
+  yield* options.log("init", `${reason === "poweroff" ? "poweroff requested" : `${reason} received`}, shutting down`)
+  yield* Scope.close(services, Exit.void)
+}))
 
-    const reap = linux.reapAdopted.pipe(
-      Effect.catchCause(cause => log(`reaper: ${describe(cause)}`))
-    )
-    yield* Effect.forkScoped(Effect.forever(Queue.take(childEvents).pipe(Effect.andThen(reap))))
-    yield* Effect.forkScoped(Effect.forever(
-      Effect.sleep(policy.sweepMillis).pipe(Effect.andThen(Queue.offer(childEvents, undefined)))
-    ))
-
-    const power = Power.of({
-      poweroff: Deferred.succeed(shutdown, "poweroff").pipe(Effect.andThen(Effect.never))
-    })
-
-    const shell = yield* Effect.forkScoped(Effect.forever(Effect.gen(function* () {
-      const started = yield* Clock.currentTimeMillis
-      const exit = yield* Effect.exit(session.pipe(Effect.provideService(Power, power)))
-      yield* log(Exit.isSuccess(exit) ? "shell session ended" : `shell failed: ${describe(exit.cause)}`)
-      const elapsed = (yield* Clock.currentTimeMillis) - started
-      if (elapsed < policy.respawnMillis) yield* Effect.sleep(policy.respawnMillis - elapsed)
-      yield* log("restarting shell")
-    })))
-
-    const reason = yield* Deferred.await(shutdown)
-    yield* log(`${reason === "poweroff" ? "poweroff requested" : `${reason} received`}, shutting down`)
-    yield* Fiber.interrupt(shell)
-
-    // Returns true when init has no children left, either running or exited.
-    const drain = (timeoutMillis: number) => Effect.gen(function* () {
-      const deadline = (yield* Clock.currentTimeMillis) + timeoutMillis
-      while (true) {
-        yield* reap
-        const pending = yield* linux.childrenPending.pipe(
-          Effect.catch(error => log(error.message).pipe(Effect.as(true)))
-        )
-        if (!pending) return true
-        if ((yield* Clock.currentTimeMillis) >= deadline) return false
-        yield* Effect.sleep(policy.pollMillis)
-      }
-    })
-    const signalAll = (force: boolean) => linux.stopChildren(force).pipe(
-      Effect.catch(error => log(error.message))
-    )
-
-    yield* signalAll(false)
-    if (!(yield* drain(policy.termGraceMillis))) {
-      yield* log(`processes still running after ${policy.termGraceMillis} ms, sending SIGKILL`)
-      yield* signalAll(true)
-      if (!(yield* drain(policy.killGraceMillis))) yield* log("some processes did not exit")
-    }
-
-    yield* log("powering off")
-    yield* linux.poweroff.pipe(
-      Effect.catch(error => log(error.message).pipe(Effect.andThen(Effect.never)))
-    )
-  }))
-
-const guardProcess = (log: InitPolicy["log"]) => Effect.sync(() => {
+const guardProcess = (log: InitOptions["log"]) => Effect.sync(() => {
   // Bun exits on an unhandled error, and the kernel panics when PID 1 exits.
-  const report = (error: unknown) => Effect.runFork(log(`unhandled error: ${error}`))
+  const report = (error: unknown) => Effect.runFork(log("init", `unhandled error: ${error}`))
   process.on("uncaughtException", report)
   process.on("unhandledRejection", report)
 })
 
-export const runInit = <E, R>(session: Effect.Effect<void, E, R>, options: Partial<InitPolicy> = {}) => {
-  const log = options.log ?? defaultPolicy.log
-  return Effect.gen(function* () {
-    yield* guardProcess(log)
-    // A failed mount leaves a usable shell to inspect the system and power off.
-    yield* mountEarlyFilesystems.pipe(Effect.catch(error => log(error.message)))
-    yield* supervise(session, options)
-  }).pipe(
-    Effect.provide(Layer.mergeAll(LinuxLive, SignalsLive)),
-    Effect.catchCause(cause => log(`fatal: ${describe(cause)}`)),
+export const runInit = (session: Effect.Effect<void, unknown>, options: Partial<InitOptions> = {}) => {
+  const resolved: InitOptions = { ...defaultOptions, session, ...options }
+  return guardProcess(resolved.log).pipe(
+    Effect.andThen(boot(resolved)),
+    Effect.catchCause(cause => resolved.log("init", `fatal: ${describe(cause)}`)),
+    // PID 1 must not exit, even when poweroff fails.
     Effect.andThen(idle)
   )
 }

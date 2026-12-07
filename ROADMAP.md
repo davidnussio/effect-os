@@ -1,6 +1,6 @@
 # EffectOS roadmap
 
-The v0.2 image boots the compiled Bun ELF directly at `/init` from a minimal initramfs. PID 1 mounts its three early filesystems from TypeScript, supervises the serial shell, reaps adopted children and powers the guest off on request. In v0.3 all ten milestone commands run through a typed registry and describe themselves as MCP tools. In v0.4 their results flow through typed pipelines and render as a table, JSON, CSV or text. The next milestone is the Layer-based service manager.
+The v0.2 image boots the compiled Bun ELF directly at `/init` from a minimal initramfs. PID 1 mounts its three early filesystems from TypeScript, supervises the serial shell, reaps adopted children and powers the guest off on request. In v0.3 all ten milestone commands run through a typed registry and describe themselves as MCP tools. In v0.4 their results flow through typed pipelines and render as a table, JSON, CSV or text. v0.5 is in progress: init is now a graph of services with their own status, restarts and reverse shutdown order. Configuration, structured logs and the network remain.
 
 ## Design principles
 
@@ -59,8 +59,8 @@ Run `./scripts/verify-build.sh` to repeat the build comparison and serial checks
 
 ## v0.5 — Layer-based service manager
 
-- [ ] **Compose the system from Layers.** Express boot as a Layer graph, for example `KernelLive`, `FileSystemLive`, `MountLive`, `ProcessManagerLive`, `NetworkLive`, `CommandRegistryLive` and `ShellLive`. Replace the fixed shutdown sequence in `src/pid1.ts` with the reverse release order of that graph.
-- [ ] **Track service state.** Record each service's dependencies, status, start time and fibers. Add a `services` command that returns this data. Restart failed services with an Effect Schedule and stop after a configurable limit.
+- [x] **Compose the system from Layers.** Init is a [graph of services](src/pid1.ts): `kernel`, `signals`, `power`, `mount-proc`, `mount-sys`, `mount-dev`, `procfs`, `processes` and `shell`. Each [service](src/services.ts) is a Layer with a name, the services it needs and an optional long-running `run`. `ServiceGraph.add` accepts a service only if the services before it provide everything its Layer and `run` require, so a wrong order does not compile. Each service starts in its own scope. Shutdown closes the scopes in reverse start order: the shell stops, `processes` stops every process, the mounts are released, and releasing `power` powers off. This replaces the fixed sequence of v0.2. A host test checks the full release order, and the release guest logged it during `poweroff`.
+- [x] **Track service state.** The manager records each service's status, dependencies, start time, restarts, fiber and last error. The `services` command returns them as data, so `services | filter status != running` works. A failed `run` restarts on an Effect Schedule with exponential backoff and stops after a limit; host tests cover a run that recovers after two restarts and one that gives up. A service that fails to start blocks only its dependents. In the failed-mount guest, `mount-sys` failed while `mount-dev` and the shell ran, and `/dev` was mounted, which the fixed sequence of v0.2 skipped.
 - [ ] **Read configuration and log in structure.** Load settings with Effect Config from the kernel command line and `/etc`. Emit structured logs to the console and to an in-memory buffer readable with a `logs` command.
 - [ ] **Bring up the network.** Configure loopback and the QEMU virtio-net interface through a native service, with addresses from Config. A command returns interfaces and addresses as typed data.
 - [ ] **Verify failure isolation.** In a test image, make one service fail at startup. Its dependents do not start, the other services and the shell do, `services` reports the failure, and `poweroff` still releases every started service in reverse order.
@@ -100,3 +100,13 @@ Run `./scripts/verify-build.sh` to repeat the build comparison and serial checks
 - [ ] **Update atomically.** Apply system updates as complete images with rollback to the previous one.
 - [ ] **Stabilize the command contract.** Version the command and service APIs and generate the command reference from the registry schemas.
 - [ ] **Release.** Run every milestone test in CI, keep builds reproducible and boot on at least one ARM64 target besides QEMU.
+
+## After v1.0 — Graphical console
+
+The screen becomes a third adapter beside the shell and MCP. It draws on the Linux framebuffer from TypeScript, without X11, Wayland or a browser.
+
+- [ ] **Open the framebuffer.** Boot QEMU with `virtio-gpu-pci` or `ramfb` and load the driver if the kernel builds it as a module. A `Framebuffer` service reads the mode with `FBIOGET_VSCREENINFO`, maps `/dev/fb0` through the native library and exposes the pixels as a `Uint8Array` in a scope that unmaps on release.
+- [ ] **Read input as streams.** Decode `/dev/input/event*` from the virtio keyboard and tablet into typed key and pointer events in a `Stream`.
+- [ ] **Run the shell on screen.** Draw text with a PSF bitmap font and run the existing shell session on the framebuffer, with colors and scrollback. The serial console keeps working.
+- [ ] **Add a screen renderer.** Render pipeline results as on-screen tables and charts that refresh on a Schedule, for example `ps | sort residentBytes desc | take 10 | screen`.
+- [ ] **Verify on screen.** Capture the display with QEMU's `screendump` in the guest tests and compare it with a reference image. Check that typed input reaches the shell.

@@ -55,7 +55,7 @@ proc command {line prompt args} {
 }
 # The guest must power itself off: QEMU then exits on its own with status 0.
 proc expect_poweroff {} {
-  need "EffectOS init: powering off"
+  need "EffectOS power: powering off"
   set timeout [remaining]
   expect {
     -re {Kernel panic|Attempted to kill init} { fail "Kernel error during shutdown" }
@@ -70,7 +70,7 @@ set root "effect:/ # "
 
 proc release_checks {} {
   global root
-  need "Welcome to EffectOS v0.3-dev"
+  need "Welcome to EffectOS v0.5-dev"
   need "Bun 1.4.5\r"
   need "PID: 1\r"
   need "/proc/1/exe -> /init\r"
@@ -104,6 +104,8 @@ proc release_checks {} {
   command "ls / | filter type = file | select name size | csv" $root "name,size\r" "\ninit,"
   command "mount | filter type = tmpfs | select target | text" $root "\n/root\r"
   command "ps | filter rss > 1MB" $root {filter: no field "rss"}
+  command "services | select name status | text" $root "\nkernel\trunning\r" "\nmount-sys\trunning\r" "\nshell\trunning\r"
+  command "services | filter status != running | json" $root "\n\[\]\r"
   # verify-build.sh compares this with the same pipeline run from TypeScript.
   send -- "ls /lib | select name type size | json\r"
   # Serial output lines end in one or more CRs before the LF.
@@ -114,14 +116,19 @@ proc release_checks {} {
   command "exit" $root "Cannot terminate PID 1"
   # Ctrl+D ends the session. Init stays alive and opens a new one.
   send -- "\004"
-  need "EffectOS init: shell session ended"
-  need "EffectOS init: restarting shell"
-  need "Welcome to EffectOS v0.3-dev"
+  need "EffectOS shell: session ended"
+  need "EffectOS shell: restarting"
+  need "Welcome to EffectOS v0.5-dev"
   need $root
   command "pid" $root "pid: 1\r"
   # poweroff is the last of the ten milestone commands.
   send -- "poweroff\r"
   need "EffectOS init: poweroff requested, shutting down"
+  # Services stop in reverse start order; power is the last to stop before kernel.
+  need "EffectOS shell: stopping"
+  need "EffectOS processes: stopping"
+  need "EffectOS mount-proc: stopping"
+  need "EffectOS power: stopping"
   expect_poweroff
 }
 
@@ -146,14 +153,17 @@ proc supervision_checks {} {
   need $root
   send -- "run /test/helper kill 2 1\r"
   need "EffectOS init: SIGINT received, shutting down"
-  need "EffectOS init: processes still running after 3000 ms, sending SIGKILL"
+  need "EffectOS processes: still running after 3000 ms, sending SIGKILL"
   expect_poweroff
 }
 
 proc failed_mount_checks {} {
   global root
-  need "EffectOS init: mount sysfs on /sys failed (errno 2)"
+  need "EffectOS mount-sys: failed to start: mount sysfs on /sys failed (errno 2)"
   need $root
+  # Only mount-sys failed: devtmpfs is mounted and the other services run.
+  command "services | filter status != running | select name status error" $root "mount-sys  failed  mount sysfs on /sys failed (errno 2)\r"
+  command "mount | filter type = devtmpfs | select target | text" $root "\n/dev\r"
   command "pid" $root "pid: 1\r"
   # An external SIGTERM takes the same shutdown path as poweroff.
   send -- "run /test/helper kill 15 1\r"
