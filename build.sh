@@ -60,7 +60,7 @@ cp -R src package.json bun.lock tsconfig.json "$work/project/"
     --compile-executable-path="$runtime" --outfile="$root/init"
 )
 
-printf '%s\n' 'NAME="EffectOS"' 'VERSION="0.2-dev"' > "$root/etc/os-release"
+printf '%s\n' 'NAME="EffectOS"' 'VERSION="0.3-dev"' > "$root/etc/os-release"
 
 # mtree supplies the guest modes, symlinks and console device. Passing through
 # ustar drops host inode and filesystem numbers before bsdtar writes newc.

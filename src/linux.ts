@@ -26,7 +26,10 @@ const checked = (operation: string, errno: number) =>
 
 export class Linux extends Context.Service<Linux, {
   readonly mount: (filesystem: string, target: string) => Effect.Effect<void, MountError>
-  readonly spawn: (argv: string[]) => Effect.Effect<Bun.Subprocess<"ignore", "inherit", "inherit">, Error>
+  readonly spawn: (
+    argv: ReadonlyArray<string>,
+    options: { readonly cwd: string }
+  ) => Effect.Effect<Bun.Subprocess<"ignore", "inherit", "inherit">, Error>
   readonly reapAdopted: Effect.Effect<void, Error>
   readonly childrenPending: Effect.Effect<boolean, ProcessError>
   readonly stopChildren: (force: boolean) => Effect.Effect<void, ProcessError>
@@ -47,8 +50,8 @@ export const LinuxLive = Layer.effect(Linux, Effect.gen(function* () {
   const native = library.symbols
   const managed = new Map<number, Bun.Subprocess<"ignore", "inherit", "inherit">>()
   return Linux.of({
-    spawn: argv => Effect.try(() => {
-      const child = Bun.spawn(argv, { stdin: "ignore", stdout: "inherit", stderr: "inherit" })
+    spawn: (argv, { cwd }) => Effect.try(() => {
+      const child = Bun.spawn([...argv], { cwd, stdin: "ignore", stdout: "inherit", stderr: "inherit" })
       managed.set(child.pid, child)
       const forget = () => {
         if (managed.get(child.pid) === child) managed.delete(child.pid)

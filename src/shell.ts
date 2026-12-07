@@ -1,8 +1,20 @@
-import { Effect, Option } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { createReadStream } from "node:fs"
-import { readdir, readFile, readlink } from "node:fs/promises"
+import { readlink } from "node:fs/promises"
 import { createInterface } from "node:readline"
-import { Linux } from "./linux"
+import { type AnyCommand, type Registry, usage } from "./command"
+import { commands } from "./commands"
+import { renderText } from "./render"
+import { currentDirectory, Session } from "./session"
+
+export class InputError extends Schema.TaggedError<InputError>()("InputError", {
+  command: Schema.String,
+  message: Schema.String
+}) {}
+
+// Schema issues name the input field. Show them with the command's synopsis.
+const invalidInput = (command: AnyCommand) => (error: Schema.SchemaError) =>
+  new InputError({ command: command.name, message: `${error.message.replace(/\n\s*/g, " ")}\nUsage: ${usage(command)}` })
 
 const print = (message: string) =>
   Effect.sync(() => process.stdout.write(message))
@@ -13,68 +25,59 @@ const describe = (error: unknown): string => {
   return error.cause instanceof Error ? describe(error.cause) : error.message
 }
 
-// In PID 1 every child goes through the Linux service, so the adopted-child
-// reaper never consumes an exit status that Bun is waiting for.
-const spawn = (argv: string[]) => Effect.gen(function* () {
-  const linux = yield* Effect.serviceOption(Linux)
-  if (Option.isSome(linux)) return yield* linux.value.spawn(argv)
-  return yield* Effect.try(() => Bun.spawn(argv, { stdin: "ignore", stdout: "inherit", stderr: "inherit" }))
+/** Splits a line into words. Single and double quotes group words. */
+export const words = (line: string) => Effect.gen(function* () {
+  const result: Array<string> = []
+  let word: string | undefined
+  let quote: string | undefined
+  for (const char of line) {
+    if (quote) {
+      if (char === quote) quote = undefined
+      else word += char
+    } else if (char === "'" || char === "\"") {
+      quote = char
+      word ??= ""
+    } else if (/\s/.test(char)) {
+      if (word !== undefined) result.push(word)
+      word = undefined
+    } else {
+      word = (word ?? "") + char
+    }
+  }
+  if (quote) return yield* new InputError({ command: "", message: `Unterminated ${quote} quote` })
+  if (word !== undefined) result.push(word)
+  return result
 })
 
-const commands: Record<string, (args: string[]) => Effect.Effect<void, unknown>> = {
-  ls: ([path]) =>
-    Effect.tryPromise(() => readdir(path || ".")).pipe(
-      Effect.flatMap(files => print(files.join("\n") + "\n"))
-    ),
-
-  cd: ([path]) =>
-    Effect.try(() => process.chdir(path || "/")),
-
-  cat: ([path]) =>
-    Effect.tryPromise(() => readFile(path ?? "", "utf8")).pipe(
-      Effect.flatMap(print)
-    ),
-
-  pwd: () =>
-    print(process.cwd() + "\n"),
-
-  pid: () =>
-    print(`PID: ${process.pid}\n`),
-
-  run: argv => Effect.gen(function* () {
-    if (argv.length === 0) return yield* print("Usage: run <program> [arguments]\n")
-    const child = yield* spawn(argv)
-    const status = yield* Effect.promise(() => child.exited)
-    yield* print(child.signalCode
-      ? `${argv[0]} terminated by ${child.signalCode}\n`
-      : `${argv[0]} exited with status ${status}\n`)
-  }),
-
-  poweroff: () => Effect.gen(function* () {
-    if (process.pid !== 1) return yield* print("poweroff is only available in PID 1\n")
-    // Use the same path as an external SIGTERM. Init interrupts this session.
-    process.kill(1, "SIGTERM")
-    return yield* Effect.never
-  }),
-
-  help: () =>
-    print("ls cd cat pwd pid run help exit poweroff\n")
-}
-
-const execute = (line: string) =>
-  Effect.gen(function* () {
-    const [name, ...args] = line.trim().split(/\s+/)
-
-    if (!name) return
-
-    const command = Object.hasOwn(commands, name) ? commands[name] : undefined
-    if (!command) return yield* print(`Unknown command: ${name}\n`)
-
-    yield* command(args)
+/** Maps shell words to the command's input fields, before schema decoding. */
+export const toInput = (command: AnyCommand, words: ReadonlyArray<string>) => Effect.gen(function* () {
+  const { positional = [], rest } = command.arguments
+  if (!rest && words.length > positional.length) {
+    return yield* new InputError({ command: command.name, message: `too many arguments\nUsage: ${usage(command)}` })
+  }
+  const fields: Record<string, unknown> = {}
+  positional.forEach((name, index) => {
+    if (index < words.length) fields[name] = words[index]
   })
+  if (rest) fields[rest] = words.slice(positional.length)
+  return fields
+})
 
-/** Runs one shell session until the input ends. */
-export const shell = (open: () => NodeJS.ReadableStream) => Effect.scoped(Effect.gen(function* () {
+/** Parses one line, runs the command through the registry and renders its result. */
+export const execute = <C extends AnyCommand>(registry: Registry<C>, line: string) => Effect.gen(function* () {
+  const [name, ...args] = yield* words(line)
+  if (!name) return ""
+  const command = registry.lookup(name)
+  if (Option.isNone(command)) return `Unknown command: ${name}\n`
+  const input = yield* toInput(command.value, args)
+  // lookup found the command, so invoke returns Some.
+  const result = yield* Option.getOrThrow(registry.invoke(name, input)).pipe(
+    Effect.catchIf(Schema.isSchemaError, invalidInput(command.value))
+  )
+  return renderText(result)
+})
+
+const session = (open: () => NodeJS.ReadableStream) => Effect.scoped(Effect.gen(function* () {
   const input = yield* Effect.acquireRelease(
     Effect.try(open),
     input => Effect.sync(() => {
@@ -88,19 +91,19 @@ export const shell = (open: () => NodeJS.ReadableStream) => Effect.scoped(Effect
 
   const lines = terminal[Symbol.asyncIterator]()
 
-  yield* print("\nWelcome to EffectOS v0.2-dev\n")
+  yield* print("\nWelcome to EffectOS v0.3-dev\n")
   yield* print(`Bun ${Bun.version}\n`)
   yield* print(`PID: ${process.pid}\n`)
   if (process.pid === 1) {
     yield* Effect.tryPromise(() => readlink("/proc/1/exe")).pipe(
       Effect.flatMap(path => print(`/proc/1/exe -> ${path}\n`)),
-      Effect.catch(error => print(`Could not read /proc/1/exe: ${error}\n`))
+      Effect.catch(error => print(`Could not read /proc/1/exe: ${describe(error)}\n`))
     )
   }
   yield* print("\n")
 
   while (true) {
-    yield* print(`effect:${process.cwd()} # `)
+    yield* print(`effect:${yield* currentDirectory} # `)
 
     const next = yield* Effect.tryPromise(() => lines.next())
 
@@ -116,11 +119,18 @@ export const shell = (open: () => NodeJS.ReadableStream) => Effect.scoped(Effect
       continue
     }
 
-    yield* execute(next.value).pipe(
-      Effect.catch(error => print(`${describe(error)}\n`))
+    const output = yield* execute(commands, next.value).pipe(
+      Effect.catch(error => Effect.succeed(
+        error._tag === "InputError" && error.command ? `${error.command}: ${error.message}\n` : `${describe(error)}\n`
+      ))
     )
+    yield* print(output)
   }
 }))
+
+/** Runs one shell session until the input ends. Each session has its own cwd. */
+export const shell = (open: () => NodeJS.ReadableStream) =>
+  session(open).pipe(Effect.provide(Session.layer(process.cwd())))
 
 /** Each session reopens the console, so init can start a new one after EOF. */
 export const consoleShell = shell(() => createReadStream("/dev/console"))

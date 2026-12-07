@@ -70,31 +70,33 @@ set root "effect:/ # "
 
 proc release_checks {} {
   global root
-  need "Welcome to EffectOS v0.2-dev"
+  need "Welcome to EffectOS v0.3-dev"
   need "Bun 1.4.5\r"
   need "PID: 1\r"
   need "/proc/1/exe -> /init\r"
   set procdir "effect:/proc # "
   need $root
-  command "pid" $root "PID: 1\r"
-  command "help" $root "ls cd cat pwd pid run help exit poweroff\r"
+  command "pid" $root "pid: 1\r"
+  command "help" $root "run <argv...>" "Stop all processes and power off\r"
   command "cd /proc" $procdir
   command "pwd" $procdir "/proc\r"
   command "cat /proc/sys/kernel/osrelease" $procdir "7.3.7-1-virt\r"
   command "cd /" $root
-  command "ls /" $root "\ninit\r"
+  command "ls /" $root "\ninit  /init  file  "
   command "cat /proc/mounts" $root "proc /proc proc " "sysfs /sys sysfs " "devtmpfs /dev devtmpfs "
   command "cat /sys/class/tty/console/dev" $root "5:1\r"
   command "cat /etc/os-release" $root {NAME="EffectOS"}
   command "ls /test" $root "ENOENT"
+  command "cat" $root "Usage: cat <path>\r"
+  command "cd /init" $root "ENOTDIR"
   command "exit" $root "Cannot terminate PID 1"
   # Ctrl+D ends the session. Init stays alive and opens a new one.
   send -- "\004"
   need "EffectOS init: shell session ended"
   need "EffectOS init: restarting shell"
-  need "Welcome to EffectOS v0.2-dev"
+  need "Welcome to EffectOS v0.3-dev"
   need $root
-  command "pid" $root "PID: 1\r"
+  command "pid" $root "pid: 1\r"
   send -- "poweroff\r"
   need "EffectOS init: SIGTERM received, shutting down"
   expect_poweroff
@@ -104,11 +106,11 @@ proc supervision_checks {} {
   global root
   need $root
   # Bun reaps its own child and reports the status.
-  command "run /test/helper exit 7" $root "/test/helper exited with status 7\r"
+  command "run /test/helper exit 7" $root "status: 7\r"
   # The orphan is adopted by PID 1 and must be reaped after it exits.
   send -- "run /test/helper orphan 2\r"
   set orphan [need_match {\norphan ([0-9]+)\r}]
-  need "/test/helper exited with status 0\r"
+  need "status: 0\r"
   need $root
   send -- "cat /proc/$orphan/stat\r"
   need_match "$orphan \\(helper\\) (\[RS\]) 1 "
@@ -129,7 +131,7 @@ proc failed_mount_checks {} {
   global root
   need "EffectOS init: mount sysfs on /sys failed (errno 2)"
   need $root
-  command "pid" $root "PID: 1\r"
+  command "pid" $root "pid: 1\r"
   send -- "poweroff\r"
   need "EffectOS init: SIGTERM received, shutting down"
   expect_poweroff
