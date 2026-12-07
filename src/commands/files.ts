@@ -1,24 +1,10 @@
-import { Array as Arr, DateTime, Effect, Option, Predicate, Ref, Schema } from "effect"
+import { Array as Arr, DateTime, Effect, Option, Ref, Schema } from "effect"
 import type { Stats } from "node:fs"
 import { lstat, readdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import * as Command from "../command"
+import { attempt, FileSystemError } from "../errors"
 import { currentDirectory, resolvePath, Session } from "../session"
-
-export class FileSystemError extends Schema.TaggedError<FileSystemError>()("FileSystemError", {
-  path: Schema.String,
-  code: Schema.String,
-  message: Schema.String
-}) {
-  static readonly fromUnknown = (path: string) => (error: unknown) => new FileSystemError({
-    path,
-    code: Predicate.hasProperty(error, "code") && Predicate.isString(error.code) ? error.code : "EUNKNOWN",
-    message: error instanceof Error ? error.message : String(error)
-  })
-}
-
-const attempt = <A>(path: string, operation: () => Promise<A>) =>
-  Effect.tryPromise({ try: operation, catch: FileSystemError.fromUnknown(path) })
 
 export const FileType = Schema.Literals(["file", "directory", "symlink", "character-device", "block-device", "fifo", "socket"])
 export type FileType = typeof FileType.Type

@@ -1,9 +1,10 @@
-import { Effect, Option, Schema } from "effect"
+import { Effect, Layer, Option, Schema } from "effect"
 import { createReadStream } from "node:fs"
 import { readlink } from "node:fs/promises"
 import { createInterface } from "node:readline"
 import { type AnyCommand, type Registry, usage } from "./command"
 import { commands } from "./commands"
+import { Procfs } from "./procfs"
 import { renderText } from "./render"
 import { currentDirectory, Session } from "./session"
 
@@ -130,7 +131,7 @@ const session = (open: () => NodeJS.ReadableStream) => Effect.scoped(Effect.gen(
 
 /** Runs one shell session until the input ends. Each session has its own cwd. */
 export const shell = (open: () => NodeJS.ReadableStream) =>
-  session(open).pipe(Effect.provide(Session.layer(process.cwd())))
+  session(open).pipe(Effect.provide(Layer.merge(Session.layer(process.cwd()), Procfs.layer())))
 
 /** Each session reopens the console, so init can start a new one after EOF. */
 export const consoleShell = shell(() => createReadStream("/dev/console"))

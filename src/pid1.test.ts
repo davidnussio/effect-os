@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { Effect, Fiber, Layer } from "effect"
 import { Linux, ProcessError } from "./linux"
 import { fakeLinux } from "./linux.fake"
-import { type InitPolicy, type InitSignal, Signals, supervise } from "./pid1"
+import { type InitPolicy, type InitSignal, Power, Signals, supervise } from "./pid1"
 
 const fakeSignals = () => {
   let deliver: ((signal: InitSignal) => void) | undefined
@@ -30,7 +30,8 @@ const harness = (linux: Partial<Parameters<typeof fakeLinux>[0]> = {}) => {
     respawnMillis: 0,
     log: message => record(`log: ${message}`)
   }
-  const run = <E>(session: Effect.Effect<void, E>, overrides: Partial<InitPolicy> = {}) =>
+  // Init provides Power to the session, so the session may require it.
+  const run = <E, R extends Power = never>(session: Effect.Effect<void, E, R>, overrides: Partial<InitPolicy> = {}) =>
     supervise(session, { ...policy, ...overrides }).pipe(
       Effect.provide(Layer.mergeAll(
         signals.layer,
@@ -45,7 +46,7 @@ const harness = (linux: Partial<Parameters<typeof fakeLinux>[0]> = {}) => {
 }
 
 // A session that blocks until init interrupts it.
-const blockingSession = (h: ReturnType<typeof harness>, onStart: Effect.Effect<void> = Effect.void) =>
+const blockingSession = <R = never>(h: ReturnType<typeof harness>, onStart: Effect.Effect<void, never, R> = Effect.void) =>
   Effect.acquireRelease(h.record("shell started"), () => h.record("shell closed")).pipe(
     Effect.andThen(onStart),
     Effect.andThen(Effect.never),
@@ -165,4 +166,21 @@ test("init keeps running when poweroff fails", async () => {
   expect(h.events.at(-1)).toBe("log: poweroff failed (errno 1)")
   expect(fiber.pollUnsafe()).toBeUndefined()
   await Effect.runPromise(Fiber.interrupt(fiber))
+})
+
+test("the session can request poweroff through the Power service", async () => {
+  const h = harness()
+  const session = blockingSession(h, Effect.gen(function* () {
+    const power = yield* Power
+    return yield* power.poweroff
+  }))
+  await Effect.runPromise(h.run(session))
+  expect(h.events).toEqual([
+    "shell started",
+    "log: poweroff requested, shutting down",
+    "shell closed",
+    "SIGTERM all",
+    "log: powering off",
+    "poweroff"
+  ])
 })

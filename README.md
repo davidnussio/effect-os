@@ -14,7 +14,7 @@ From the repository root, reproduce and test the image with one command:
 ./scripts/verify-build.sh
 ```
 
-This builds twice from empty directories and compares the kernel and initramfs byte for byte. It checks the archive against the manifest, including permissions, symlink targets and the console device number. It also checks the ELF architecture of `/init`, then boots Linux to verify the target of `/proc/1/exe`, the mounts, the serial shell, a shell restart after Ctrl+D and a guest-initiated poweroff. Two test images follow, each a copy of the release archive with an overlay. The first adds a static helper at `/test/helper` and checks child exit status, orphan reaping and shutdown on SIGINT. The second replaces the empty `/sys` mountpoint with a dangling symlink and checks the mount error. The serial transcripts are `build/smoke.log`, `build/supervision.log` and `build/mount-failure.log`.
+This builds twice from empty directories and compares the kernel and initramfs byte for byte. It checks the archive against the manifest, including permissions, symlink targets and the console device number. It also checks the ELF architecture of `/init`, then boots Linux to verify the target of `/proc/1/exe`, the mounts, the serial shell, a shell restart after Ctrl+D and a guest-initiated poweroff. Two test images follow, each a copy of the release archive with an overlay. The first adds a static helper at `/test/helper` and checks child exit status, orphan reaping and shutdown on SIGINT. The second replaces the empty `/sys` mountpoint with a dangling symlink, checks the mount error and shuts down on SIGTERM. The serial transcripts are `build/smoke.log`, `build/supervision.log` and `build/mount-failure.log`.
 
 The first build downloads the pinned native inputs, including the Zig cross-compiler for the native library and test helper, and installs frozen Bun dependencies. Keep `build/cache/` to reuse them. Output hashes are in `build/SHA256SUMS`. For host checks, run `bun install --frozen-lockfile`, `bun run typecheck` and `bun test`.
 
@@ -25,6 +25,6 @@ For a single build and an interactive boot, run:
 ./boot.sh
 ```
 
-At the guest prompt, try `help`, `ls /proc` or `cat /proc/mounts`. Type `poweroff` to shut down the guest, or press **Ctrl+A**, then **X** to quit QEMU. The guest entry point is [src/init.ts](src/init.ts), and PID 1 supervision is in [src/pid1.ts](src/pid1.ts).
+At the guest prompt, try `help`, `ps`, `free`, `uname` or `mount`. Type `poweroff` to shut down the guest, or press **Ctrl+A**, then **X** to quit QEMU. The guest entry point is [src/init.ts](src/init.ts), and PID 1 supervision is in [src/pid1.ts](src/pid1.ts).
 
 The architecture and baseline recovery procedure are in [AGENTS.md](AGENTS.md). The milestone plan and its boot checks are in [ROADMAP.md](ROADMAP.md).

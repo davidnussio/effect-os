@@ -7,6 +7,7 @@ import * as Command from "./command"
 import { commands } from "./commands"
 import type { FileEntry } from "./commands/files"
 import { renderText } from "./render"
+import { Procfs } from "./procfs"
 import { Session } from "./session"
 import { execute, words } from "./shell"
 
@@ -18,8 +19,8 @@ beforeAll(async () => {
 })
 afterAll(() => rm(root, { recursive: true, force: true }))
 
-const inSession = <A, E>(effect: Effect.Effect<A, E, Session>, cwd = root) =>
-  Effect.runPromise(Effect.provide(effect, Session.layer(cwd)))
+const inSession = <A, E>(effect: Effect.Effect<A, E, Session | Procfs>, cwd = root) =>
+  Effect.runPromise(Effect.provide(effect, Layer.merge(Session.layer(cwd), Procfs.layer(join(root, "proc")))))
 
 test("the registry keeps each command's input and result types", () => {
   const pwd: Effect.Effect<string, never, Session> = commands.run("pwd", {})
@@ -61,8 +62,8 @@ test("ls returns typed entries, and the shell renders the same data", async () =
 
 test("two sessions keep separate working directories", async () => {
   const program = Effect.gen(function* () {
-    const first = yield* Layer.build(Session.layer(root))
-    const second = yield* Layer.build(Session.layer(root))
+    const first = yield* Layer.build(Layer.merge(Session.layer(root), Procfs.layer()))
+    const second = yield* Layer.build(Layer.merge(Session.layer(root), Procfs.layer()))
     expect(yield* execute(commands, "cd sub").pipe(Effect.provideContext(first))).toBe("")
     return {
       first: yield* commands.run("pwd", {}).pipe(Effect.provideContext(first)),
@@ -114,7 +115,9 @@ test("run reports the exit status and starts in the session directory", async ()
 test("help lists every command with its synopsis", async () => {
   const entries = await inSession(commands.run("help", {}))
   expect(entries.map(entry => entry.usage)).toEqual([
-    "ls <path>", "cd <path>", "cat <path>", "pwd", "pid", "run <argv...>", "help", "poweroff"
+    "ls <path>", "cd <path>", "cat <path>", "pwd",
+    "ps", "free", "uptime", "uname", "mount <type> <target>",
+    "pid", "run <argv...>", "help", "poweroff"
   ])
 })
 

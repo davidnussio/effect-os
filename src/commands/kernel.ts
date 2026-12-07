@@ -1,0 +1,55 @@
+import { Effect, Option, Schema } from "effect"
+import * as Command from "../command"
+import { FileSystemError } from "../errors"
+import { Linux, MountError, ProcessError, Uname } from "../linux"
+import { parseMounts, Procfs } from "../procfs"
+import { resolvePath } from "../session"
+
+/** The command needs a native service that only PID 1 loads. */
+export class ServiceUnavailableError extends Schema.TaggedError<ServiceUnavailableError>()("ServiceUnavailableError", {
+  service: Schema.String,
+  message: Schema.String
+}) {}
+
+const linux = Effect.flatMap(Effect.serviceOption(Linux), Option.match({
+  onNone: () => Effect.fail(new ServiceUnavailableError({ service: "Linux", message: "this command needs the Linux service of PID 1" })),
+  onSome: Effect.succeed
+}))
+
+export const uname = Command.make({
+  name: "uname",
+  description: "Show kernel and machine identification",
+  input: Schema.Struct({}),
+  output: Uname,
+  error: Schema.Union([ProcessError, ServiceUnavailableError]),
+  execute: () => Effect.flatMap(linux, service => service.uname)
+})
+
+export const MountEntry = Schema.Struct({
+  source: Schema.String,
+  target: Schema.String,
+  type: Schema.String,
+  options: Schema.Array(Schema.String)
+})
+
+export const mount = Command.make({
+  name: "mount",
+  description: "List mounted filesystems, or mount a filesystem type on a directory",
+  input: Schema.Struct({
+    type: Schema.optionalKey(Schema.String),
+    target: Schema.optionalKey(Schema.String)
+  }).check(Schema.makeFilter(input =>
+    (input.type === undefined) === (input.target === undefined) || "give both a filesystem type and a target, or neither"
+  )),
+  output: Schema.Array(MountEntry),
+  error: Schema.Union([FileSystemError, MountError, ServiceUnavailableError]),
+  arguments: { positional: ["type", "target"] },
+  execute: Effect.fn("mount")(function* ({ type, target }) {
+    if (type !== undefined && target !== undefined) {
+      const service = yield* linux
+      yield* service.mount(type, yield* resolvePath(target))
+    }
+    const procfs = yield* Procfs
+    return parseMounts(yield* procfs.read("mounts"))
+  })
+})

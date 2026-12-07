@@ -1,6 +1,8 @@
 import { Effect, Schema } from "effect"
 import * as Command from "../command"
 import { cat, cd, ls, pwd } from "./files"
+import { mount, uname } from "./kernel"
+import { free, ps, uptime } from "./proc"
 import { pid, poweroff, run } from "./system"
 
 const HelpEntry = Schema.Struct({ name: Schema.String, usage: Schema.String, description: Schema.String })
@@ -20,4 +22,8 @@ const help = Command.make({
   })))
 })
 
-export const commands = Command.registry(ls, cd, cat, pwd, pid, run, help, poweroff)
+export const commands = Command.registry(
+  ls, cd, cat, pwd,
+  ps, free, uptime, uname, mount,
+  pid, run, help, poweroff
+)

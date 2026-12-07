@@ -6,6 +6,14 @@ type LinuxShape = Parameters<typeof Linux.of>[0]
 /** A Linux service for host tests. Each test overrides the calls it observes. */
 export const fakeLinux = (overrides: Partial<LinuxShape> = {}) => Linux.of({
   mount: () => Effect.void,
+  uname: Effect.succeed({
+    sysname: "Linux",
+    nodename: "(none)",
+    release: "7.3.7-1-virt",
+    version: "#1 SMP",
+    machine: "aarch64",
+    domainname: "(none)"
+  }),
   spawn: () => Effect.die("spawn is not available in host tests"),
   reapAdopted: Effect.void,
   childrenPending: Effect.succeed(false),

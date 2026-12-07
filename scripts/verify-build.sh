@@ -52,7 +52,8 @@ echo 'Supervision checks passed. Serial transcript saved in build/supervision.lo
 
 # Replace the empty /sys directory with a dangling symlink to exercise ENOENT
 # in the same ELF.
-mkdir "$second/broken-sys"
+mkdir -p "$second/broken-sys/test"
+install -m 0755 build/test-helper "$second/broken-sys/test/helper"
 ln -s /absent-sys-mountpoint "$second/broken-sys/sys"
 test_image mount-failure "$second/broken-sys"
 EFFECTOS_INITRD="$second/mount-failure.cpio.gz" expect scripts/smoke.exp failed-mount

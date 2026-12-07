@@ -1,8 +1,8 @@
 #!/usr/bin/expect -f
 # Drive the same serial console as the interactive launcher.
-#   smoke.exp               release image: shell, mounts, EOF, poweroff
+#   smoke.exp               release image: the milestone commands, EOF, poweroff
 #   smoke.exp supervision   test image: child status, reaping, SIGINT, SIGKILL
-#   smoke.exp failed-mount  test image: mount error, shell, poweroff
+#   smoke.exp failed-mount  test image: mount error, shell, SIGTERM
 cd [file join [file dirname [info script]] ..]
 set mode [expr {$argv eq "" ? "release" : $argv}]
 array set transcripts {
@@ -89,6 +89,15 @@ proc release_checks {} {
   command "ls /test" $root "ENOENT"
   command "cat" $root "Usage: cat <path>\r"
   command "cd /init" $root "ENOTDIR"
+  command "uname" $root "sysname: Linux\r" "release: 7.3.7-1-virt\r" "machine: aarch64\r"
+  command "ps" $root "init" " /init\r" {[kthreadd]}
+  command "free" $root "totalBytes: " "availableBytes: "
+  command "uptime" $root "uptimeSeconds: " "load15: "
+  command "mount" $root "devtmpfs  /dev"
+  command "mount tmpfs" $root "give both a filesystem type and a target, or neither"
+  send -- "mount tmpfs /root\r"
+  need_match {(tmpfs +/root +tmpfs)}
+  need $root
   command "exit" $root "Cannot terminate PID 1"
   # Ctrl+D ends the session. Init stays alive and opens a new one.
   send -- "\004"
@@ -97,8 +106,9 @@ proc release_checks {} {
   need "Welcome to EffectOS v0.3-dev"
   need $root
   command "pid" $root "pid: 1\r"
+  # poweroff is the last of the ten milestone commands.
   send -- "poweroff\r"
-  need "EffectOS init: SIGTERM received, shutting down"
+  need "EffectOS init: poweroff requested, shutting down"
   expect_poweroff
 }
 
@@ -132,7 +142,8 @@ proc failed_mount_checks {} {
   need "EffectOS init: mount sysfs on /sys failed (errno 2)"
   need $root
   command "pid" $root "pid: 1\r"
-  send -- "poweroff\r"
+  # An external SIGTERM takes the same shutdown path as poweroff.
+  send -- "run /test/helper kill 15 1\r"
   need "EffectOS init: SIGTERM received, shutting down"
   expect_poweroff
 }

@@ -1,3 +1,5 @@
+// musl names utsname.domainname only with _GNU_SOURCE.
+#define _GNU_SOURCE
 #include <errno.h>
 #include <stddef.h>
 #include <sys/mount.h>
@@ -43,4 +45,23 @@ int effectos_poweroff(void) {
     if (getpid() != 1) return EPERM;
     sync();
     return reboot(RB_POWER_OFF) == -1 ? errno : 0;
+}
+
+#include <string.h>
+#include <sys/utsname.h>
+
+#define EFFECTOS_UTS_FIELD 65
+
+// Copies sysname, nodename, release, version, machine and domainname into
+// six NUL-terminated slots of EFFECTOS_UTS_FIELD bytes each.
+int effectos_uname(char *buffer) {
+    struct utsname name;
+    if (uname(&name) != 0) return errno;
+    const char *fields[] = {name.sysname, name.nodename, name.release, name.version, name.machine, name.domainname};
+    for (int i = 0; i < 6; i++) {
+        char *slot = buffer + i * EFFECTOS_UTS_FIELD;
+        strncpy(slot, fields[i], EFFECTOS_UTS_FIELD - 1);
+        slot[EFFECTOS_UTS_FIELD - 1] = '\0';
+    }
+    return 0;
 }

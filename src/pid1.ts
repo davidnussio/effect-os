@@ -3,6 +3,13 @@ import { Linux, LinuxLive, mountEarlyFilesystems } from "./linux"
 
 export type ShutdownSignal = "SIGTERM" | "SIGINT"
 export type InitSignal = ShutdownSignal | "SIGCHLD"
+export type ShutdownReason = ShutdownSignal | "poweroff"
+
+/** Lets a shell session ask init to shut down. Only PID 1 provides it. */
+export class Power extends Context.Service<Power, {
+  /** Starts the shutdown sequence. Init interrupts the caller's session. */
+  readonly poweroff: Effect.Effect<never>
+}>()("effect-os/Power") {}
 
 // PID 1 owns every signal subscription. Linux delivers only the signals init
 // has a handler for, so TERM and INT do nothing until this service subscribes.
@@ -66,7 +73,7 @@ export const supervise = <E, R>(session: Effect.Effect<void, E, R>, options: Par
     const linux = yield* Linux
     const signals = yield* Signals
 
-    const shutdown = yield* Deferred.make<ShutdownSignal>()
+    const shutdown = yield* Deferred.make<ShutdownReason>()
     // Linux coalesces pending SIGCHLDs, and each sweep reaps every exited
     // adopted child, so one queued notification is enough.
     const childEvents = yield* Queue.sliding<void>(1)
@@ -83,17 +90,21 @@ export const supervise = <E, R>(session: Effect.Effect<void, E, R>, options: Par
       Effect.sleep(policy.sweepMillis).pipe(Effect.andThen(Queue.offer(childEvents, undefined)))
     ))
 
+    const power = Power.of({
+      poweroff: Deferred.succeed(shutdown, "poweroff").pipe(Effect.andThen(Effect.never))
+    })
+
     const shell = yield* Effect.forkScoped(Effect.forever(Effect.gen(function* () {
       const started = yield* Clock.currentTimeMillis
-      const exit = yield* Effect.exit(session)
+      const exit = yield* Effect.exit(session.pipe(Effect.provideService(Power, power)))
       yield* log(Exit.isSuccess(exit) ? "shell session ended" : `shell failed: ${describe(exit.cause)}`)
       const elapsed = (yield* Clock.currentTimeMillis) - started
       if (elapsed < policy.respawnMillis) yield* Effect.sleep(policy.respawnMillis - elapsed)
       yield* log("restarting shell")
     })))
 
-    const signal = yield* Deferred.await(shutdown)
-    yield* log(`${signal} received, shutting down`)
+    const reason = yield* Deferred.await(shutdown)
+    yield* log(`${reason === "poweroff" ? "poweroff requested" : `${reason} received`}, shutting down`)
     yield* Fiber.interrupt(shell)
 
     // Returns true when init has no children left, either running or exited.

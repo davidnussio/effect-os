@@ -1,6 +1,7 @@
 import { Effect, Option, Schema } from "effect"
 import * as Command from "../command"
 import { Linux } from "../linux"
+import { Power } from "../pid1"
 import { currentDirectory } from "../session"
 
 export class SpawnError extends Schema.TaggedError<SpawnError>()("SpawnError", {
@@ -61,9 +62,9 @@ export const poweroff = Command.make({
   output: Schema.Void,
   error: PowerError,
   execute: () => Effect.gen(function* () {
-    if (process.pid !== 1) return yield* new PowerError({ message: "poweroff is only available in PID 1" })
-    // Take the same path as an external SIGTERM. Init interrupts the caller.
-    process.kill(1, "SIGTERM")
-    return yield* Effect.never
+    const power = yield* Effect.serviceOption(Power)
+    if (Option.isNone(power)) return yield* new PowerError({ message: "poweroff is only available in PID 1" })
+    // Init stops every process, interrupts this session and powers off.
+    return yield* power.value.poweroff
   })
 })
