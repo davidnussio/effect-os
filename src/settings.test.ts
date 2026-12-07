@@ -34,7 +34,10 @@ test("the command line overrides the file, which overrides the defaults", async 
     { key: "processes.termGraceSeconds", value: "7", source: "cmdline" },
     { key: "processes.killGraceSeconds", value: "2", source: "file" },
     { key: "processes.sweepSeconds", value: "10", source: "default" },
-    { key: "shell.respawnSeconds", value: "1", source: "default" }
+    { key: "shell.respawnSeconds", value: "1", source: "default" },
+    { key: "network.interface", value: "eth0", source: "default" },
+    { key: "network.address", value: "", source: "default" },
+    { key: "network.gateway", value: "", source: "default" }
   ])
   expect(warnings).toEqual([])
 })

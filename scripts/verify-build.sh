@@ -30,7 +30,7 @@ mkdir "$second/inspect"
   echo "Archived /init: $description"
   [[ $description == "ELF 64-bit LSB "*"executable, ARM aarch64,"* ]]
 )
-bun scripts/pipeline.ts "$second/inspect" "ls lib | select name type size | json" > build/expected-lib.json
+bun scripts/pipeline.ts "$second/inspect" "ls lib | filter type != directory | select name type size | json" > build/expected-lib.json
 expect scripts/smoke.exp
 echo 'Release image checks passed, including guest poweroff. Serial transcript saved in build/smoke.log.'
 diff -u build/expected-lib.json build/guest-lib.json
@@ -62,4 +62,8 @@ install -m 0755 build/test-helper "$second/broken-sys/test/helper"
 ln -s /absent-sys-mountpoint "$second/broken-sys/sys"
 test_image mount-failure "$second/broken-sys"
 EFFECTOS_INITRD="$second/mount-failure.cpio.gz" expect scripts/smoke.exp failed-mount
-echo 'Failed mount diagnostic verified. Serial transcript saved in build/mount-failure.log.'
+if grep -aq "EffectOS network: stopping" build/mount-failure.log; then
+  echo 'The blocked network service was released although it never started.' >&2
+  exit 1
+fi
+echo 'Failure isolation verified: mount-sys failed, network stayed blocked, the shell ran and shutdown released the started services in reverse order. Serial transcript saved in build/mount-failure.log.'

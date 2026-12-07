@@ -2,6 +2,7 @@ import { Effect, Option, Schema } from "effect"
 import * as Command from "../command"
 import { FileSystemError } from "../errors"
 import { Linux, MountError, ProcessError, Uname } from "../linux"
+import { Interface, Network } from "../network"
 import { parseMounts, Procfs } from "../procfs"
 import { resolvePath } from "../session"
 
@@ -53,5 +54,21 @@ export const mount = Command.make({
     }
     const procfs = yield* Procfs
     return parseMounts(yield* procfs.read("mounts"))
+  })
+})
+
+export const ip = Command.make({
+  name: "ip",
+  description: "List network interfaces with their state and IPv4 address",
+  input: Command.NoInput,
+  output: Schema.Array(Interface),
+  error: Schema.Union([FileSystemError, ProcessError, ServiceUnavailableError]),
+  capabilities: ["read-system"],
+  execute: () => Effect.gen(function* () {
+    const network = yield* Effect.serviceOption(Network)
+    if (Option.isNone(network)) {
+      return yield* new ServiceUnavailableError({ service: "Network", message: "the network service is not running" })
+    }
+    return yield* network.value.interfaces
   })
 })

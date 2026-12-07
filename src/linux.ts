@@ -51,6 +51,12 @@ const checked = (operation: string, errno: number) =>
 export class Linux extends Context.Service<Linux, {
   readonly mount: (filesystem: string, target: string) => Effect.Effect<void, MountError>
   readonly uname: Effect.Effect<Uname, ProcessError>
+  readonly loadModule: (path: string) => Effect.Effect<void, ProcessError>
+  readonly setLink: (name: string, up: boolean) => Effect.Effect<void, ProcessError>
+  readonly setIpv4: (name: string, address: string, prefix: number) => Effect.Effect<void, ProcessError>
+  /** The interface's IPv4 address as "a.b.c.d/prefix", or null without one. */
+  readonly ipv4: (name: string) => Effect.Effect<string | null, ProcessError>
+  readonly addDefaultRoute: (gateway: string) => Effect.Effect<void, ProcessError>
   readonly spawn: (
     argv: ReadonlyArray<string>,
     options: { readonly cwd: string }
@@ -69,7 +75,12 @@ export const LinuxLive = Layer.effect(Linux, Effect.gen(function* () {
       effectos_children_pending: { args: [], returns: "int" },
       effectos_stop_children: { args: ["int"], returns: "int" },
       effectos_poweroff: { args: [], returns: "int" },
-      effectos_uname: { args: ["ptr"], returns: "int" }
+      effectos_uname: { args: ["ptr"], returns: "int" },
+      effectos_load_module: { args: ["cstring"], returns: "int" },
+      effectos_link_set: { args: ["cstring", "int"], returns: "int" },
+      effectos_ipv4_set: { args: ["cstring", "cstring", "int"], returns: "int" },
+      effectos_ipv4_get: { args: ["cstring", "ptr"], returns: "int" },
+      effectos_route_default: { args: ["cstring"], returns: "int" }
     })),
     library => Effect.sync(() => library.close())
   )
@@ -104,6 +115,18 @@ export const LinuxLive = Layer.effect(Linux, Effect.gen(function* () {
     stopChildren: force => Effect.suspend(() =>
       checked("signal children", native.effectos_stop_children(force ? 1 : 0))),
     poweroff: Effect.suspend(() => checked("poweroff", native.effectos_poweroff())),
+    loadModule: path => Effect.suspend(() => checked(`load module ${path}`, native.effectos_load_module(path))),
+    setLink: (name, up) => Effect.suspend(() => checked(`set ${name} ${up ? "up" : "down"}`, native.effectos_link_set(name, up ? 1 : 0))),
+    setIpv4: (name, address, prefix) => Effect.suspend(() =>
+      checked(`set ${name} address ${address}/${prefix}`, native.effectos_ipv4_set(name, address, prefix))),
+    ipv4: name => Effect.suspend(() => {
+      const buffer = new Uint8Array(32)
+      const errno = native.effectos_ipv4_get(name, buffer)
+      if (errno !== 0) return Effect.fail(new ProcessError({ operation: `read ${name} address`, errno }))
+      const text = new TextDecoder().decode(buffer.subarray(0, buffer.indexOf(0)))
+      return Effect.succeed(text === "" ? null : text)
+    }),
+    addDefaultRoute: gateway => Effect.suspend(() => checked(`add default route via ${gateway}`, native.effectos_route_default(gateway))),
     uname: Effect.suspend(() => {
       const buffer = new Uint8Array(utsnameBytes)
       const errno = native.effectos_uname(buffer)

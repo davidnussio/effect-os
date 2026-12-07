@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect"
 import * as Command from "../command"
 import { cat, cd, ls, pwd } from "./files"
-import { mount, uname } from "./kernel"
+import { ip, mount, uname } from "./kernel"
 import { free, ps, uptime } from "./proc"
 import { config, logs, services } from "./services"
 import { pid, poweroff, run } from "./system"
@@ -25,6 +25,6 @@ const help = Command.make({
 
 export const commands = Command.registry(
   ls, cd, cat, pwd,
-  ps, free, uptime, uname, mount, services, logs, config,
+  ps, free, uptime, uname, mount, ip, services, logs, config,
   pid, run, help, poweroff
 )

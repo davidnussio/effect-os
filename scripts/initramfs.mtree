@@ -10,6 +10,16 @@
 ./lib/ld-musl-aarch64.so.1 type=file mode=0755
 ./lib/libc.musl-aarch64.so.1 type=link mode=0777 link=ld-musl-aarch64.so.1
 ./lib/libeffectos.so type=file mode=0755
+./lib/modules type=dir mode=0755
+./lib/modules/7.3.7-1-virt type=dir mode=0755
+./lib/modules/7.3.7-1-virt/kernel type=dir mode=0755
+./lib/modules/7.3.7-1-virt/kernel/drivers type=dir mode=0755
+./lib/modules/7.3.7-1-virt/kernel/drivers/net type=dir mode=0755
+./lib/modules/7.3.7-1-virt/kernel/drivers/net/net_failover.ko type=file mode=0644
+./lib/modules/7.3.7-1-virt/kernel/drivers/net/virtio_net.ko type=file mode=0644
+./lib/modules/7.3.7-1-virt/kernel/net type=dir mode=0755
+./lib/modules/7.3.7-1-virt/kernel/net/core type=dir mode=0755
+./lib/modules/7.3.7-1-virt/kernel/net/core/failover.ko type=file mode=0644
 ./proc type=dir mode=0755
 ./sys type=dir mode=0755
 ./usr type=dir mode=0755

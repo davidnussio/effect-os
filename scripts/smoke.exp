@@ -104,10 +104,13 @@ proc release_checks {} {
   command "ls / | filter type = file | select name size | csv" $root "name,size\r" "\ninit,"
   command "mount | filter type = tmpfs | select target | text" $root "\n/root\r"
   command "ps | filter rss > 1MB" $root {filter: no field "rss"}
-  command "services | select name status | text" $root "\nkernel\trunning\r" "\nmount-sys\trunning\r" "\nshell\trunning\r"
+  command "services | select name status | text" $root "\nkernel\trunning\r" "\nmount-sys\trunning\r" "\nnetwork\trunning\r" "\nshell\trunning\r"
+  command "ip | select name up ipv4 | text" $root "\neth0\ttrue\t10.0.2.15/24\r" "\nlo\ttrue\t127.0.0.1/8\r"
+  command "logs | filter service = network | select message | text" $root "\neth0 up with 10.0.2.15/24 via 10.0.2.2\r"
   command "services | filter status != running | json" $root "\n\[\]\r"
   # verify-build.sh compares this with the same pipeline run from TypeScript.
-  send -- "ls /lib | select name type size | json\r"
+  # Directory sizes depend on the filesystem, so the comparison skips them.
+  send -- "ls /lib | filter type != directory | select name type size | json\r"
   # Serial output lines end in one or more CRs before the LF.
   set lib_json [need_match {json\r+?\n(\[.*?\])\r+?\neffect:/ # }]
   set file [open build/guest-lib.json w]
@@ -129,6 +132,8 @@ proc release_checks {} {
   # Services stop in reverse start order; power is the last to stop before kernel.
   need "EffectOS shell: stopping"
   need "EffectOS processes: stopping"
+  need "EffectOS network: stopping"
+  need "EffectOS network: eth0 down"
   need "EffectOS mount-proc: stopping"
   need "EffectOS power: stopping"
   expect_poweroff
@@ -164,13 +169,22 @@ proc failed_mount_checks {} {
   global root
   need "EffectOS mount-sys: failed to start: mount sysfs on /sys failed (errno 2)"
   need $root
-  # Only mount-sys failed: devtmpfs is mounted and the other services run.
-  command "services | filter status != running | select name status error" $root "mount-sys  failed  mount sysfs on /sys failed (errno 2)\r"
+  # mount-sys failed and blocked network, which needs it. devtmpfs is
+  # mounted and the other services, including the shell, run.
+  command "services | filter status != running | select name status error" $root "mount-sys  failed   mount sysfs on /sys failed (errno 2)\r" "network    blocked  needs mount-sys\r"
+  command "ip" $root "the network service is not running\r"
   command "mount | filter type = devtmpfs | select target | text" $root "\n/dev\r"
   command "pid" $root "pid: 1\r"
   # An external SIGTERM takes the same shutdown path as poweroff.
   send -- "run /test/helper kill 15 1\r"
   need "EffectOS init: SIGTERM received, shutting down"
+  # Every started service is released in reverse order; network never started.
+  need "EffectOS shell: stopping"
+  need "EffectOS processes: stopping"
+  need "EffectOS config: stopping"
+  need "EffectOS mount-dev: stopping"
+  need "EffectOS mount-proc: stopping"
+  need "EffectOS power: stopping"
   expect_poweroff
 }
 

@@ -2,6 +2,7 @@ import { Cause, Clock, Context, Deferred, Effect, Exit, Layer, Logger, Queue, Sc
 import { readFile } from "node:fs/promises"
 import { Linux, LinuxLive } from "./linux"
 import { bufferLogger, consoleLogger, log, LogBuffer, makeLogBuffer } from "./logs"
+import { networkLayer } from "./network"
 import { Procfs } from "./procfs"
 import { define, makeManager, ServiceGraph, ServiceManager } from "./services"
 import { type ConfigSources, loadSettings, Settings } from "./settings"
@@ -48,6 +49,8 @@ export interface InitOptions {
   readonly kernel: Layer.Layer<Linux, unknown>
   readonly signals: Layer.Layer<Signals>
   readonly procfs: Layer.Layer<Procfs>
+  /** Where sysfs is mounted, for the network service. */
+  readonly sysfs: string
   /** One shell session. The shell service starts a new one when it ends. */
   readonly session: Effect.Effect<void, unknown>
   /** Reads the kernel command line and /etc/effectos.conf for the config service. */
@@ -67,6 +70,7 @@ export const defaultOptions = {
   kernel: LinuxLive,
   signals: SignalsLive,
   procfs: Procfs.layer(),
+  sysfs: "/sys",
   readConfig: Effect.all({ cmdline: readOptional("/proc/cmdline"), file: readOptional("/etc/effectos.conf") }),
   pollMillis: 50,
   restartLimit: 5,
@@ -150,6 +154,12 @@ export const initGraph = (options: InitOptions) => ServiceGraph.make<ShutdownReq
     description: "Settings from the kernel command line and /etc/effectos.conf",
     dependencies: ["mount-proc"],
     layer: Layer.effect(Settings, Effect.flatMap(options.readConfig, loadSettings))
+  }))
+  .add(define({
+    name: "network",
+    description: "virtio-net driver, loopback and the configured interface",
+    dependencies: ["kernel", "mount-sys", "config"],
+    layer: networkLayer(options.sysfs)
   }))
   .add(define({ name: "procfs", description: "Reads /proc", dependencies: ["mount-proc"], layer: options.procfs }))
   .add(define({

@@ -6,6 +6,11 @@ type LinuxShape = Parameters<typeof Linux.of>[0]
 /** A Linux service for host tests. Each test overrides the calls it observes. */
 export const fakeLinux = (overrides: Partial<LinuxShape> = {}) => Linux.of({
   mount: () => Effect.void,
+  loadModule: () => Effect.void,
+  setLink: () => Effect.void,
+  setIpv4: () => Effect.void,
+  ipv4: () => Effect.succeed(null),
+  addDefaultRoute: () => Effect.void,
   uname: Effect.succeed({
     sysname: "Linux",
     nodename: "(none)",

@@ -12,7 +12,7 @@ const describe = (tool: ReturnType<typeof tools>[number]) => ({
 
 test("by default the adapter exposes only read-only commands", () => {
   expect(tools(commands).map(tool => tool.name)).toEqual([
-    "ls", "cd", "cat", "pwd", "ps", "free", "uptime", "uname", "services", "logs", "config", "pid", "help"
+    "ls", "cd", "cat", "pwd", "ps", "free", "uptime", "uname", "ip", "services", "logs", "config", "pid", "help"
   ])
 })
 

@@ -43,6 +43,15 @@ tar -xpf "$cache/musl-1.2.6-r7.apk" -C "$root" lib/ld-musl-aarch64.so.1
 tar -xpf "$cache/libgcc-15.2.0-r9.apk" -C "$root" usr/lib/libgcc_s.so.1
 tar -xpf "$cache/libstdc++-15.2.0-r9.apk" -C "$root" usr/lib/libstdc++.so.6.0.34
 
+# virtio-net is a module in Alpine's virt kernel. This kernel cannot
+# decompress modules, so stage the three it needs uncompressed; their
+# signatures are part of the uncompressed files.
+modules=lib/modules/7.3.7-1-virt/kernel
+for module in net/core/failover drivers/net/net_failover drivers/net/virtio_net; do
+  mkdir -p "$root/$modules/$(dirname "$module")"
+  tar -xOf "$cache/linux-virt-7.3.7-r1.apk" "$modules/$module.ko.gz" | gzip -dc > "$root/$modules/$module.ko"
+done
+
 tar -xf "$cache/zig-aarch64-macos-0.15.2.tar.xz" -C "$work"
 ZIG_GLOBAL_CACHE_DIR="$cache/zig" "$work/zig-aarch64-macos-0.15.2/zig" cc \
   -target aarch64-linux-musl -shared -fPIC -Os -s native/linux.c \

@@ -5,3 +5,4 @@ fac19d8a244a8bf921081ff993c299220f9eafe2410343cc9c217a745eeeaa43  vmlinuz-virt-7
 d6f0e4e381dc6b91d80d5d9b4754737d31b91397e708a02709eb4bec4fc0c30d  libgcc-15.2.0-r9.apk  https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/libgcc-15.2.0-r9.apk
 c43039a3fcb19da9d81497b1a6143e77815ad84ec473ca3b63e11de5d8704775  libstdc++-15.2.0-r9.apk  https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/libstdc++-15.2.0-r9.apk
 d655765d3a0c0fdf707e27c7aa1a4f2c84f1bbc1f759db7e6e3d3c5be414396c  bun-linux-aarch64-musl-1.4.5.zip  https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-aarch64-musl.zip
+491bd55ac77d82c9e35ab04e429d868d6ae107d1b609c172c655433e98083d76  linux-virt-7.3.7-r1.apk  https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/linux-virt-7.3.7-r1.apk

@@ -1,4 +1,7 @@
-import { expect, test } from "bun:test"
+import { afterAll, beforeAll, expect, test } from "bun:test"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { Context, Deferred, Effect, Layer, Logger, Option } from "effect"
 import { Linux, MountError, ProcessError } from "./linux"
 import { fakeLinux } from "./linux.fake"
@@ -28,6 +31,20 @@ const fakeSignals = () => {
 
 type LinuxOverrides = Parameters<typeof fakeLinux>[0]
 
+/** A sysfs with lo and eth0, as the network service and ip command read it. */
+let sysfs = ""
+beforeAll(async () => {
+  sysfs = await mkdtemp(join(tmpdir(), "effectos-sysfs-"))
+  const interfaces = { lo: ["0x9", "unknown", "00:00:00:00:00:00", "65536"], eth0: ["0x1003", "up", "52:54:00:12:34:56", "1500"] }
+  for (const [name, [flags, operstate, address, mtu]] of Object.entries(interfaces)) {
+    const directory = join(sysfs, "class/net", name)
+    await mkdir(directory, { recursive: true })
+    await Promise.all([["flags", flags], ["operstate", operstate], ["address", address], ["mtu", mtu]]
+      .map(([file, text]) => writeFile(join(directory, file!), `${text}\n`)))
+  }
+})
+afterAll(() => rm(sysfs, { recursive: true, force: true }))
+
 const fastShutdown = "effectos.processes.termGraceSeconds=0.03 effectos.processes.killGraceSeconds=0.03 effectos.shell.respawnSeconds=0"
 
 /** Records each log line as "service: message". */
@@ -48,6 +65,7 @@ const harness = (linux: LinuxOverrides = {}) => {
     })),
     signals: signals.layer,
     procfs: Layer.succeed(Procfs, Procfs.of({ read: () => Effect.succeed(""), pids: Effect.succeed([]) })),
+    sysfs,
     session,
     readConfig: Effect.succeed({ cmdline, file: "" }),
     pollMillis: 5,
@@ -73,6 +91,7 @@ test("shutdown releases the services in reverse start order and powers off last"
   const h = harness()
   await h.run(blockingSession(h, h.send("SIGTERM")))
   expect(h.events).toEqual([
+    "network: eth0 up",
     "shell started",
     "init: SIGTERM received, shutting down",
     "shell: stopping",
@@ -80,6 +99,8 @@ test("shutdown releases the services in reverse start order and powers off last"
     "processes: stopping",
     "SIGTERM all",
     "procfs: stopping",
+    "network: stopping",
+    "network: eth0 down",
     "config: stopping",
     "mount-dev: stopping",
     "mount-sys: stopping",
@@ -144,7 +165,7 @@ test("the shell restarts after EOF, a failure and a defect", async () => {
     return blockingSession(h, h.send("SIGTERM"))
   })
   await h.run(session)
-  expect(h.events.slice(0, 7)).toEqual([
+  expect(h.events.slice(1, 8)).toEqual([
     "eof",
     "shell: session ended",
     "shell: restarting",
@@ -222,6 +243,7 @@ test("a failed mount blocks only the services that need it", async () => {
     "mount-sys": "failed",
     "mount-dev": "running",
     config: "running",
+    network: "blocked",
     procfs: "running",
     processes: "running",
     shell: "running"
@@ -307,5 +329,5 @@ test("the file's settings reach the services, and every log line reaches the buf
     Effect.provide(Logger.layer([bufferLogger(LogBuffer.of({ entries: Effect.succeed([]), append: entry => { h.events.push(`${entry.service}: ${entry.message}`) } }))]))
   ))
   expect(h.events).toContain("processes: still running after 0.02 s, sending SIGKILL")
-  expect(buffered).toEqual(["Warn test: from the session"])
+  expect(buffered).toEqual(["Info network: eth0 up", "Warn test: from the session"])
 })

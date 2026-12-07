@@ -24,13 +24,22 @@ export const SettingsConfig = Config.all({
   shell: Config.all({
     /** Minimum time between two shell sessions. */
     respawnSeconds: seconds("respawnSeconds", 1)
-  }).pipe(Config.nested("shell"))
+  }).pipe(Config.nested("shell")),
+  network: Config.all({
+    /** The interface to configure; empty for loopback only. */
+    interface: Config.String("interface").pipe(Config.withDefault("eth0")),
+    /** IPv4 address with prefix length, such as 10.0.2.15/24; empty to leave it unset. */
+    address: Config.String("address").pipe(Config.withDefault("")),
+    /** IPv4 default gateway; empty for none. */
+    gateway: Config.String("gateway").pipe(Config.withDefault(""))
+  }).pipe(Config.nested("network"))
 })
 export type SettingsValues = Config.Success<typeof SettingsConfig>
 
 export const defaultSettings: SettingsValues = {
   processes: { termGraceSeconds: 3, killGraceSeconds: 1, sweepSeconds: 10 },
-  shell: { respawnSeconds: 1 }
+  shell: { respawnSeconds: 1 },
+  network: { interface: "eth0", address: "", gateway: "" }
 }
 
 export const SettingSource = Schema.Literals(["default", "file", "cmdline"])
