@@ -12,15 +12,17 @@ const describe = (tool: ReturnType<typeof tools>[number]) => ({
 
 test("by default the adapter exposes only read-only commands", () => {
   expect(tools(commands).map(tool => tool.name)).toEqual([
-    "ls", "cd", "cat", "pwd", "ps", "free", "uptime", "uname", "ip", "services", "logs", "config", "pid", "help"
+    "ls", "cd", "cat", "pwd", "ps", "fibers", "free", "uptime", "uname", "ip", "services", "logs", "config", "pid", "help"
   ])
 })
 
 test("privileged commands need their capability in the allowlist", () => {
-  const all = tools(commands, { allow: ["read-files", "read-system", "mount", "spawn-processes", "power"] })
+  const all = tools(commands, { allow: ["read-files", "read-system", "mount", "spawn-processes", "control-processes", "power"] })
   expect(all.map(describe).filter(tool => !tool.readOnly)).toEqual([
     { name: "mount", readOnly: false, destructive: false },
     { name: "run", readOnly: false, destructive: true },
+    { name: "exec", readOnly: false, destructive: true },
+    { name: "kill", readOnly: false, destructive: true },
     { name: "poweroff", readOnly: false, destructive: true }
   ])
   // mount also lists, but it needs "mount" because it can mount too.

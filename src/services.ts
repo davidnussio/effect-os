@@ -1,4 +1,5 @@
 import { Cause, Clock, Context, DateTime, Effect, Exit, Layer, Ref, Schedule, Schema, Scope } from "effect"
+import type { FiberRegistry } from "./fibers"
 import { log } from "./logs"
 
 /**
@@ -74,6 +75,8 @@ export interface ManagerOptions {
   /** How often and how fast a failed `run` restarts. */
   readonly restartLimit: number
   readonly restartDelayMillis: number
+  /** Where the fibers of service runs are listed. */
+  readonly fibers?: FiberRegistry["Service"] | undefined
 }
 
 const describe = (cause: Cause.Cause<unknown>) => {
@@ -166,6 +169,7 @@ export const makeManager = Effect.fnUntraced(function* (options: ManagerOptions)
           Effect.forkIn(serviceScope)
         )
         yield* update(service.name, { fiber: `#${fiber.id}` })
+        if (options.fibers) yield* options.fibers.register(service.name, "service", fiber)
       }
       // Registered last, so it runs first when the service is released.
       yield* Scope.addFinalizer(serviceScope, Effect.andThen(

@@ -70,7 +70,7 @@ set root "effect:/ # "
 
 proc release_checks {} {
   global root
-  need "Welcome to EffectOS v0.5-dev"
+  need "Welcome to EffectOS v0.6-dev"
   need "Bun 1.4.5\r"
   need "PID: 1\r"
   need "/proc/1/exe -> /init\r"
@@ -104,6 +104,15 @@ proc release_checks {} {
   command "ls / | filter type = file | select name size | csv" $root "name,size\r" "\ninit,"
   command "mount | filter type = tmpfs | select target | text" $root "\n/root\r"
   command "ps | filter rss > 1MB" $root {filter: no field "rss"}
+  # /init outside PID 1 is an ordinary shell that ends at the end of its input.
+  command "exec /init | filter line ~ Welcome | select line | text" $root "\nWelcome to EffectOS v0.6-dev\r"
+  command "fibers | select name owner | text" $root "\nprocesses\tservice\r" "\nshell\tservice\r"
+  send -- "fibers | filter name = shell | select id | text\r"
+  set shell_fiber [need_match {\n(#[0-9]+)\r}]
+  need $root
+  command "kill $shell_fiber" $root "$shell_fiber runs the shell service, which the service manager stops\r"
+  command "kill $shell_fiber TERM" $root "fibers are interrupted, not signalled; leave out the signal\r"
+  command "kill 1" $root "EffectOS stops with poweroff, not with a signal\r"
   command "services | select name status | text" $root "\nkernel\trunning\r" "\nmount-sys\trunning\r" "\nnetwork\trunning\r" "\nshell\trunning\r"
   command "ip | select name up ipv4 | text" $root "\neth0\ttrue\t10.0.2.15/24\r" "\nlo\ttrue\t127.0.0.1/8\r"
   command "logs | filter service = network | select message | text" $root "\neth0 up with 10.0.2.15/24 via 10.0.2.2\r"
@@ -121,7 +130,7 @@ proc release_checks {} {
   send -- "\004"
   need "EffectOS shell: session ended"
   need "EffectOS shell: restarting"
-  need "Welcome to EffectOS v0.5-dev"
+  need "Welcome to EffectOS v0.6-dev"
   need $root
   command "pid" $root "pid: 1\r"
   command "logs | filter service = shell | select level message | text" $root "\nInfo\tsession ended\r" "\nInfo\trestarting\r"
@@ -155,6 +164,17 @@ proc supervision_checks {} {
   need $root
   sleep 3
   command "cat /proc/$orphan/stat" $root "ENOENT"
+  # exec streams a program's output; ending the stream early stops the program.
+  command "exec /test/helper print 3 | select source line | text" $root "\nstdout\tline 1\r" "\nstdout\tline 3\r" "\nstderr\tdone\r"
+  command "exec /test/helper count | take 2 | select line | text" $root "\n1\r" "\n2\r"
+  command "ps | filter name = helper | json" $root "\n\[\]\r"
+  # kill signals a process; init reaps it after its parent has exited.
+  send -- "run /test/helper orphan 60\r"
+  set sleeper [need_match {\norphan ([0-9]+)\r}]
+  need $root
+  command "kill $sleeper" $root
+  sleep 1
+  command "cat /proc/$sleeper/stat" $root "ENOENT"
   # This orphan ignores SIGTERM, so shutdown must escalate to SIGKILL.
   send -- "run /test/helper orphan 60 stubborn\r"
   need_match {\norphan ([0-9]+)\r}

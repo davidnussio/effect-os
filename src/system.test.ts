@@ -9,8 +9,9 @@ import type { FileSystemError } from "./errors"
 import { decodeUtsname, Linux, utsnameBytes } from "./linux"
 import { fakeLinux } from "./linux.fake"
 import { Power } from "./pid1"
+import type { ProcessManager } from "./processes"
 import { parseStat, Procfs, type ProcfsFormatError } from "./procfs"
-import { Session } from "./session"
+import { type Session, sessionLayer } from "./session"
 import { execute } from "./shell"
 
 let proc = ""
@@ -49,8 +50,8 @@ beforeAll(async () => {
 })
 afterAll(() => rm(proc, { recursive: true, force: true }))
 
-const run = <A, E>(effect: Effect.Effect<A, E, Session | Procfs>, extra: Layer.Layer<never> = Layer.empty) =>
-  Effect.runPromise(Effect.provide(effect, Layer.mergeAll(Session.layer("/work"), Procfs.layer(proc), extra)))
+const run = <A, E>(effect: Effect.Effect<A, E, Session | Procfs | ProcessManager>, extra: Layer.Layer<never> = Layer.empty) =>
+  Effect.runPromise(Effect.provide(effect, Layer.mergeAll(sessionLayer("/work"), Procfs.layer(proc), extra)))
 
 test("ps reads processes from procfs and skips one that exited", async () => {
   expect(await run(commands.run("ps", {}))).toEqual([

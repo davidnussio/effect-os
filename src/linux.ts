@@ -48,6 +48,39 @@ export const decodeUtsname = (buffer: Uint8Array): Uname => {
 const checked = (operation: string, errno: number) =>
   errno === 0 ? Effect.void : Effect.fail(new ProcessError({ operation, errno }))
 
+export interface SpawnOptions {
+  readonly cwd: string
+  /** "pipe" exposes stdout and stderr as streams; "inherit" writes them to the console. */
+  readonly output: "pipe" | "inherit"
+}
+
+/** A child process. stdout and stderr are null unless its output is piped. */
+export interface Child {
+  readonly pid: number
+  readonly stdout: ReadableStream<Uint8Array> | null
+  readonly stderr: ReadableStream<Uint8Array> | null
+  /** Resolves with the exit code, or null when a signal ended the process. */
+  readonly exited: Promise<number | null>
+  readonly signal: () => string | null
+  /** False once the process has exited and Bun has collected its status. */
+  readonly running: () => boolean
+  readonly kill: (signal: NodeJS.Signals | number) => void
+}
+
+/** Starts a program with Bun. In PID 1, call this only through Linux.spawn. */
+export const spawnChild = (argv: ReadonlyArray<string>, { cwd, output }: SpawnOptions): Child => {
+  const child = Bun.spawn([...argv], { cwd, stdin: "ignore", stdout: output, stderr: output })
+  return {
+    pid: child.pid,
+    stdout: child.stdout instanceof ReadableStream ? child.stdout : null,
+    stderr: child.stderr instanceof ReadableStream ? child.stderr : null,
+    exited: child.exited.then(code => child.signalCode ? null : code),
+    signal: () => child.signalCode === null ? null : String(child.signalCode),
+    running: () => child.exitCode === null && child.signalCode === null,
+    kill: signal => child.kill(signal)
+  }
+}
+
 export class Linux extends Context.Service<Linux, {
   readonly mount: (filesystem: string, target: string) => Effect.Effect<void, MountError>
   readonly uname: Effect.Effect<Uname, ProcessError>
@@ -57,10 +90,7 @@ export class Linux extends Context.Service<Linux, {
   /** The interface's IPv4 address as "a.b.c.d/prefix", or null without one. */
   readonly ipv4: (name: string) => Effect.Effect<string | null, ProcessError>
   readonly addDefaultRoute: (gateway: string) => Effect.Effect<void, ProcessError>
-  readonly spawn: (
-    argv: ReadonlyArray<string>,
-    options: { readonly cwd: string }
-  ) => Effect.Effect<Bun.Subprocess<"ignore", "inherit", "inherit">, Error>
+  readonly spawn: (argv: ReadonlyArray<string>, options: SpawnOptions) => Effect.Effect<Child, Error>
   readonly reapAdopted: Effect.Effect<void, Error>
   readonly childrenPending: Effect.Effect<boolean, ProcessError>
   readonly stopChildren: (force: boolean) => Effect.Effect<void, ProcessError>
@@ -85,10 +115,10 @@ export const LinuxLive = Layer.effect(Linux, Effect.gen(function* () {
     library => Effect.sync(() => library.close())
   )
   const native = library.symbols
-  const managed = new Map<number, Bun.Subprocess<"ignore", "inherit", "inherit">>()
+  const managed = new Map<number, Child>()
   return Linux.of({
-    spawn: (argv, { cwd }) => Effect.try(() => {
-      const child = Bun.spawn([...argv], { cwd, stdin: "ignore", stdout: "inherit", stderr: "inherit" })
+    spawn: (argv, options) => Effect.try(() => {
+      const child = spawnChild(argv, options)
       managed.set(child.pid, child)
       const forget = () => {
         if (managed.get(child.pid) === child) managed.delete(child.pid)

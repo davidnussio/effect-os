@@ -1,6 +1,7 @@
 import { Cause, Clock, Context, Deferred, Effect, Exit, Layer, Logger, Queue, Scope } from "effect"
 import { readFile } from "node:fs/promises"
 import { Linux, LinuxLive } from "./linux"
+import { FiberRegistry, makeFiberRegistry } from "./fibers"
 import { bufferLogger, consoleLogger, log, LogBuffer, makeLogBuffer } from "./logs"
 import { networkLayer } from "./network"
 import { Procfs } from "./procfs"
@@ -124,7 +125,7 @@ const stopProcesses = (options: InitOptions) => Effect.gen(function* () {
  * The services of PID 1, in start order. Shutdown releases them in reverse:
  * the shell closes, every process stops, and releasing `power` powers off.
  */
-export const initGraph = (options: InitOptions) => ServiceGraph.make<ShutdownRequest | ServiceManager>()
+export const initGraph = (options: InitOptions) => ServiceGraph.make<ShutdownRequest | ServiceManager | LogBuffer | FiberRegistry>()
   .add(define({ name: "kernel", description: "Native Linux calls through FFI", dependencies: [], layer: options.kernel }))
   .add(define({ name: "signals", description: "Signal subscriptions of PID 1", dependencies: [], layer: options.signals }))
   .add(define({
@@ -213,11 +214,13 @@ export const boot = (options: InitOptions) => {
   return Effect.scoped(Effect.gen(function* () {
     yield* Effect.forkScoped(idle)
     const shutdown = yield* Deferred.make<ShutdownReason>()
-    const manager = yield* makeManager(options)
+    const fibers = makeFiberRegistry()
+    const manager = yield* makeManager({ ...options, fibers })
     const services = yield* Scope.make()
     const base = Context.make(ShutdownRequest, shutdown).pipe(
       Context.add(ServiceManager, manager.service),
-      Context.add(LogBuffer, buffer)
+      Context.add(LogBuffer, buffer),
+      Context.add(FiberRegistry, fibers)
     )
     yield* manager.start(initGraph(options), base).pipe(Effect.provideService(Scope.Scope, services))
 

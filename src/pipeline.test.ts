@@ -6,7 +6,7 @@ import type { FileSystemError } from "./errors"
 import { decodeLiteral, elementOf, plan } from "./pipeline"
 import { Procfs, type ProcfsFormatError } from "./procfs"
 import { renderRows } from "./render"
-import { Session } from "./session"
+import { type Session, sessionLayer } from "./session"
 import { execute } from "./shell"
 import * as Stages from "./stages"
 import { Bytes, Seconds } from "./units"
@@ -40,10 +40,10 @@ const fakeProcfs = (count: number, delay = 0) => {
 }
 
 const shell = (line: string, procfs = fakeProcfs(5)) =>
-  Effect.runPromise(execute(commands, line).pipe(Effect.provide(Layer.merge(Session.layer("/"), procfs.layer))))
+  Effect.runPromise(execute(commands, line).pipe(Effect.provide(Layer.merge(sessionLayer("/"), procfs.layer))))
 
 const shellError = (line: string, procfs = fakeProcfs(5)) =>
-  Effect.runPromise(Effect.flip(execute(commands, line)).pipe(Effect.provide(Layer.merge(Session.layer("/"), procfs.layer))))
+  Effect.runPromise(Effect.flip(execute(commands, line)).pipe(Effect.provide(Layer.merge(sessionLayer("/"), procfs.layer))))
 
 test("stages are checked against the element schema before the command runs", async () => {
   const cases: Array<[string, string]> = [
@@ -166,7 +166,7 @@ test("take stops the source after the elements it needs", async () => {
 test("interrupting a pipeline closes every read and stops all stages", async () => {
   const procfs = fakeProcfs(10_000, 5)
   const fiber = Effect.runFork(execute(commands, "ps | filter pid > 0 | sort pid desc").pipe(
-    Effect.provide(Layer.merge(Session.layer("/"), procfs.layer))
+    Effect.provide(Layer.merge(sessionLayer("/"), procfs.layer))
   ))
   await Effect.runPromise(Effect.sleep(60))
   expect(procfs.state.reads).toBeGreaterThan(0)

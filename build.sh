@@ -69,7 +69,7 @@ cp -R src package.json bun.lock tsconfig.json "$work/project/"
     --compile-executable-path="$runtime" --outfile="$root/init"
 )
 
-printf '%s\n' 'NAME="EffectOS"' 'VERSION="0.5-dev"' > "$root/etc/os-release"
+printf '%s\n' 'NAME="EffectOS"' 'VERSION="0.6-dev"' > "$root/etc/os-release"
 cp scripts/effectos.conf "$root/etc/effectos.conf"
 
 # mtree supplies the guest modes, symlinks and console device. Passing through

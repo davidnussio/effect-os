@@ -1,0 +1,117 @@
+import { afterAll, beforeAll, expect, test } from "bun:test"
+import { Effect, Fiber, Layer, Stream } from "effect"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { commands } from "./commands"
+import { lines, ProcessManager } from "./processes"
+import { Procfs } from "./procfs"
+import { sessionLayer } from "./session"
+import { execute } from "./shell"
+
+let directory = ""
+beforeAll(async () => { directory = await mkdtemp(join(tmpdir(), "effectos-proc-")) })
+afterAll(() => rm(directory, { recursive: true, force: true }))
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const waitUntil = async (condition: () => boolean, millis = 2000) => {
+  const deadline = Date.now() + millis
+  while (!condition() && Date.now() < deadline) await Bun.sleep(10)
+  return condition()
+}
+
+const shell = (line: string) => Effect.runPromise(execute(commands, line).pipe(
+  Effect.provide(Layer.merge(sessionLayer(directory), Procfs.layer()))
+))
+
+test("lines decodes split UTF-8 chunks", async () => {
+  const encoder = new TextEncoder()
+  const bytes = encoder.encode("première\nseconde\r\ntroisième")
+  const chunks = [bytes.slice(0, 3), bytes.slice(3, 12), bytes.slice(12)]
+  expect(await Effect.runPromise(Stream.runCollect(lines(Stream.fromIterable(chunks))))).toEqual(["première", "seconde", "troisième"])
+})
+
+test("exec streams stdout and stderr as typed lines", async () => {
+  const json = JSON.parse(await shell(`exec sh -c "echo one; echo two >&2; echo three" | json`))
+  expect(json.filter((line: { source: string }) => line.source === "stdout")).toEqual([
+    { source: "stdout", line: "one" },
+    { source: "stdout", line: "three" }
+  ])
+  expect(json.filter((line: { source: string }) => line.source === "stderr")).toEqual([{ source: "stderr", line: "two" }])
+})
+
+test("exec fails with the exit status of a failing program", async () => {
+  const error = await Effect.runPromise(Effect.flip(execute(commands, `exec sh -c "echo partial; exit 3"`)).pipe(
+    Effect.provide(Layer.merge(sessionLayer(directory), Procfs.layer()))
+  ))
+  expect(error._tag).toBe("ProcessFailed")
+  expect(error.message).toBe("sh exited with status 3")
+})
+
+test("ending the stream early stops the process", async () => {
+  const pidFile = join(directory, "counter.pid")
+  const output = await shell(`exec sh -c 'echo $$ > ${pidFile}; i=0; while true; do i=$((i+1)); echo $i; sleep 0.01; done' | take 2 | select line | text`)
+  expect(output).toBe("1\n2\n")
+  const pid = Number((await readFile(pidFile, "utf8")).trim())
+  expect(await waitUntil(() => !alive(pid))).toBe(true)
+})
+
+test("closing the scope sends SIGTERM, and SIGKILL to a process that ignores it", async () => {
+  const program = (script: string) => Effect.gen(function* () {
+    const manager = yield* ProcessManager
+    const child = yield* manager.spawn(["sh", "-c", script], { cwd: directory, output: "pipe" })
+    // Wait until the shell has installed its trap.
+    yield* Stream.runHead(lines(child.stdout))
+    return child.pid
+  })
+  const run = (script: string) => Effect.runPromise(Effect.scoped(program(script)).pipe(Effect.provide(ProcessManager.layer(100))))
+  const polite = await run("echo ready; sleep 60")
+  expect(alive(polite)).toBe(false)
+  const started = Date.now()
+  const stubborn = await run(`trap "" TERM; echo ready; while true; do sleep 0.05; done`)
+  expect(alive(stubborn)).toBe(false)
+  expect(Date.now() - started).toBeGreaterThanOrEqual(100)
+})
+
+test("interrupting run stops the program", async () => {
+  const pidFile = join(directory, "run.pid")
+  const fiber = Effect.runFork(execute(commands, `run sh -c 'echo $$ > ${pidFile}; exec sleep 60'`).pipe(
+    Effect.provide(Layer.merge(sessionLayer(directory), Procfs.layer()))
+  ))
+  expect(await waitUntil(() => Bun.file(pidFile).size > 0)).toBe(true)
+  const pid = Number((await readFile(pidFile, "utf8")).trim())
+  expect(alive(pid)).toBe(true)
+  await Effect.runPromise(Fiber.interrupt(fiber))
+  expect(await waitUntil(() => !alive(pid))).toBe(true)
+})
+
+test("kill signals processes and refuses PID 1 and bad targets", async () => {
+  const pidFile = join(directory, "kill.pid")
+  const fiber = Effect.runFork(execute(commands, `run sh -c 'echo $$ > ${pidFile}; exec sleep 60'`).pipe(
+    Effect.provide(Layer.merge(sessionLayer(directory), Procfs.layer()))
+  ))
+  expect(await waitUntil(() => Bun.file(pidFile).size > 0)).toBe(true)
+  const pid = (await readFile(pidFile, "utf8")).trim()
+  expect(await shell(`kill ${pid} INT`)).toBe("")
+  expect(await Effect.runPromise(Fiber.join(fiber))).toBe(`program: sh\nstatus: -\nsignal: SIGINT\n`)
+
+  const failure = (line: string) => Effect.runPromise(Effect.flip(execute(commands, line)).pipe(
+    Effect.provide(Layer.merge(sessionLayer(directory), Procfs.layer())),
+    Effect.map(error => error.message)
+  ))
+  expect(await failure("kill 1")).toBe("EffectOS stops with poweroff, not with a signal")
+  expect(await failure(`kill ${process.pid}`)).toBe("EffectOS stops with poweroff, not with a signal")
+  expect(await failure(`kill ${pid}`)).toBe(`no process ${pid}`)
+  expect(await failure("kill 999999 WINCHESTER")).toBe("unknown signal WINCHESTER")
+  expect(await failure("kill shell")).toBe("the target is a process ID such as 123 or a fiber such as #12")
+  expect(await failure("kill #3 TERM")).toBe("fibers are interrupted, not signalled; leave out the signal")
+  expect(await failure("kill #3")).toBe("fibers are tracked only by PID 1")
+})

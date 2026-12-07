@@ -18,6 +18,7 @@ export type Capability =
   | "read-files"
   | "read-system"
   | "spawn-processes"
+  | "control-processes"
   | "mount"
   | "power"
 

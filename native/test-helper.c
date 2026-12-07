@@ -6,6 +6,8 @@
 //                                   print its PID and exit; a stubborn child
 //                                   ignores SIGTERM
 //   helper kill SIGNAL PID          send SIGNAL to PID
+//   helper print COUNT              print "line 1".."line COUNT", then "done" on stderr
+//   helper count                    print 1, 2, 3... every 50 ms until stopped
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +34,21 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    fprintf(stderr, "usage: helper exit STATUS | orphan SECONDS [stubborn] | kill SIGNAL PID\n");
+    if (argc == 3 && strcmp(argv[1], "print") == 0) {
+        for (int i = 1; i <= atoi(argv[2]); i++) printf("line %d\n", i);
+        fflush(stdout);
+        fprintf(stderr, "done\n");
+        return 0;
+    }
+
+    if (argc == 2 && strcmp(argv[1], "count") == 0) {
+        for (int i = 1;; i++) {
+            printf("%d\n", i);
+            fflush(stdout);
+            usleep(50000);
+        }
+    }
+
+    fprintf(stderr, "usage: helper exit STATUS | orphan SECONDS [stubborn] | kill SIGNAL PID | print COUNT | count\n");
     return 2;
 }

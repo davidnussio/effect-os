@@ -25,6 +25,6 @@ For a single build and an interactive boot, run:
 ./boot.sh
 ```
 
-At the guest prompt, try `help`, `services`, `ip`, `logs`, `config`, `ps | filter pid < 3` or `ls /lib | json`. Settings live in `/etc/effectos.conf` and can be overridden on the kernel command line, for example `EFFECTOS_CMDLINE=effectos.processes.termGraceSeconds=5 ./boot.sh`. Type `poweroff` to shut down the guest, or press **Ctrl+A**, then **X** to quit QEMU. The guest entry point is [src/init.ts](src/init.ts), and PID 1 supervision is in [src/pid1.ts](src/pid1.ts).
+At the guest prompt, try `help`, `services`, `fibers`, `ip`, `logs`, `config`, `ps | filter pid < 3` or `ls /lib | json`. Settings live in `/etc/effectos.conf` and can be overridden on the kernel command line, for example `EFFECTOS_CMDLINE=effectos.processes.termGraceSeconds=5 ./boot.sh`. Type `poweroff` to shut down the guest, or press **Ctrl+A**, then **X** to quit QEMU. The guest entry point is [src/init.ts](src/init.ts), and PID 1 supervision is in [src/pid1.ts](src/pid1.ts).
 
 The architecture and baseline recovery procedure are in [AGENTS.md](AGENTS.md). The milestone plan and its boot checks are in [ROADMAP.md](ROADMAP.md).

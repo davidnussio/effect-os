@@ -1,5 +1,6 @@
 import { Effect, Option, Schema, Stream } from "effect"
 import * as Command from "../command"
+import { FiberInfo, FiberRegistry } from "../fibers"
 import { LogBuffer, LogEntry } from "../logs"
 import { ServiceInfo, ServiceManager } from "../services"
 import { Setting, Settings } from "../settings"
@@ -50,5 +51,21 @@ export const config = Command.make({
       return yield* new ServiceUnavailableError({ service: "Settings", message: "settings are loaded only by PID 1" })
     }
     return settings.value.table
+  })
+})
+
+export const fibers = Command.make({
+  name: "fibers",
+  description: "List the named fibers of PID 1: service runs and jobs",
+  input: Command.NoInput,
+  output: Schema.Array(FiberInfo),
+  error: ServiceUnavailableError,
+  capabilities: ["read-system"],
+  execute: () => Effect.gen(function* () {
+    const registry = yield* Effect.serviceOption(FiberRegistry)
+    if (Option.isNone(registry)) {
+      return yield* new ServiceUnavailableError({ service: "FiberRegistry", message: "fibers are tracked only by PID 1" })
+    }
+    return yield* registry.value.list
   })
 })

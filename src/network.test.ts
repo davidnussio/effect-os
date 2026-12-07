@@ -9,7 +9,7 @@ import { fakeLinux } from "./linux.fake"
 import { bufferLogger, LogBuffer } from "./logs"
 import { networkLayer, parseAddress } from "./network"
 import { Procfs } from "./procfs"
-import { Session } from "./session"
+import { type Session, sessionLayer } from "./session"
 import { loadSettings, Settings } from "./settings"
 import { execute } from "./shell"
 
@@ -69,7 +69,7 @@ test("ip returns the interfaces as typed data", async () => {
   let output = ""
   await start("", () => execute(commands, "ip | text").pipe(
     Effect.map(text => { output = text }),
-    Effect.provide(Layer.merge(Session.layer("/"), Procfs.layer()))
+    Effect.provide(Layer.merge(sessionLayer("/"), Procfs.layer()))
   ))
   expect(output).toBe([
     "eth0\ttrue\tup\t52:54:00:12:34:56\t1500\t10.0.2.15/24",
@@ -94,7 +94,7 @@ test("addresses are validated", async () => {
 
 test("ip reports a network service that is not running", async () => {
   const error = await Effect.runPromise(Effect.flip(execute(commands, "ip")).pipe(
-    Effect.provide(Layer.merge(Session.layer("/"), Procfs.layer()))
+    Effect.provide(Layer.merge(sessionLayer("/"), Procfs.layer()))
   ))
   expect(error.message).toBe("the network service is not running")
 })

@@ -7,8 +7,9 @@ import * as Command from "./command"
 import { commands } from "./commands"
 import type { FileEntry } from "./commands/files"
 import { renderText } from "./render"
+import type { ProcessManager } from "./processes"
 import { Procfs } from "./procfs"
-import { Session } from "./session"
+import { type Session, sessionLayer } from "./session"
 import { execute, words } from "./shell"
 
 let root = ""
@@ -19,8 +20,8 @@ beforeAll(async () => {
 })
 afterAll(() => rm(root, { recursive: true, force: true }))
 
-const inSession = <A, E>(effect: Effect.Effect<A, E, Session | Procfs>, cwd = root) =>
-  Effect.runPromise(Effect.provide(effect, Layer.merge(Session.layer(cwd), Procfs.layer(join(root, "proc")))))
+const inSession = <A, E>(effect: Effect.Effect<A, E, Session | Procfs | ProcessManager>, cwd = root) =>
+  Effect.runPromise(Effect.provide(effect, Layer.merge(sessionLayer(cwd), Procfs.layer(join(root, "proc")))))
 
 test("the registry keeps each command's input and result types", () => {
   const pwd: Effect.Effect<string, never, Session> = commands.run("pwd", {})
@@ -62,8 +63,8 @@ test("ls returns typed entries, and the shell renders the same data", async () =
 
 test("two sessions keep separate working directories", async () => {
   const program = Effect.gen(function* () {
-    const first = yield* Layer.build(Layer.merge(Session.layer(root), Procfs.layer()))
-    const second = yield* Layer.build(Layer.merge(Session.layer(root), Procfs.layer()))
+    const first = yield* Layer.build(Layer.merge(sessionLayer(root), Procfs.layer()))
+    const second = yield* Layer.build(Layer.merge(sessionLayer(root), Procfs.layer()))
     expect(yield* execute(commands, "cd sub").pipe(Effect.provideContext(first))).toBe("")
     return {
       first: yield* commands.run("pwd", {}).pipe(Effect.provideContext(first)),
@@ -117,8 +118,8 @@ test("help lists every command with its synopsis", async () => {
   const entries = await inSession(commands.run("help", {}))
   expect(entries.map(entry => entry.usage)).toEqual([
     "ls <path>", "cd <path>", "cat <path>", "pwd",
-    "ps", "free", "uptime", "uname", "mount <type> <target>", "ip", "services", "logs", "config",
-    "pid", "run <argv...>", "help", "poweroff"
+    "ps", "fibers", "free", "uptime", "uname", "mount <type> <target>", "ip", "services", "logs", "config",
+    "pid", "run <argv...>", "exec <argv...>", "kill <target> <signal>", "help", "poweroff"
   ])
 })
 

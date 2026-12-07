@@ -3,7 +3,7 @@ import { DateTime, Effect, Layer, Logger } from "effect"
 import { commands } from "./commands"
 import { bufferLogger, log, LogBuffer, makeLogBuffer } from "./logs"
 import { Procfs } from "./procfs"
-import { Session } from "./session"
+import { type Session, sessionLayer } from "./session"
 import { loadSettings, parseCmdline, parseFile, Settings } from "./settings"
 import { execute } from "./shell"
 
@@ -71,7 +71,7 @@ test("the logs and config commands read the services of PID 1", async () => {
   const buffer = makeLogBuffer(10)
   const settings = await Effect.runPromise(loadSettings({ cmdline: "effectos.shell.respawnSeconds=3", file: "" }))
   const context = Layer.mergeAll(
-    Session.layer("/"),
+    sessionLayer("/"),
     Procfs.layer("/nonexistent"),
     Layer.succeed(LogBuffer, buffer),
     Layer.succeed(Settings, settings)
@@ -86,7 +86,7 @@ test("the logs and config commands read the services of PID 1", async () => {
   expect(await shell("logs | filter level = Warn | select service message | text")).toBe("processes\treaper: busy\n")
   expect(await shell("config | filter source != default | text")).toBe("shell.respawnSeconds\t3\tcmdline\n")
   const outside = await Effect.runPromise(Effect.flip(execute(commands, "logs")).pipe(
-    Effect.provide(Layer.merge(Session.layer("/"), Procfs.layer()))
+    Effect.provide(Layer.merge(sessionLayer("/"), Procfs.layer()))
   ))
   expect(outside.message).toBe("logs are kept only by PID 1")
 })

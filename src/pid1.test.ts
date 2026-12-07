@@ -2,8 +2,9 @@ import { afterAll, beforeAll, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Context, Deferred, Effect, Layer, Logger, Option } from "effect"
+import { Context, Deferred, Effect, Fiber, Layer, Logger, Option } from "effect"
 import { Linux, MountError, ProcessError } from "./linux"
+import { FiberRegistry, makeFiberRegistry } from "./fibers"
 import { fakeLinux } from "./linux.fake"
 import { bufferLogger, log, LogBuffer } from "./logs"
 import { boot, initGraph, type InitOptions, type InitSignal, Power, type ShutdownReason, ShutdownRequest, Signals } from "./pid1"
@@ -330,4 +331,38 @@ test("the file's settings reach the services, and every log line reaches the buf
   ))
   expect(h.events).toContain("processes: still running after 0.02 s, sending SIGKILL")
   expect(buffered).toEqual(["Info network: eth0 up", "Warn test: from the session"])
+})
+
+test("service runs are listed as fibers that kill cannot interrupt", async () => {
+  const h = harness()
+  let listed: ReadonlyArray<string> = []
+  let refused = ""
+  const session = blockingSession(h, Effect.gen(function* () {
+    const registry = yield* Effect.serviceOption(FiberRegistry)
+    if (Option.isNone(registry)) return
+    const fibers = yield* registry.value.list
+    listed = fibers.map(fiber => `${fiber.name} ${fiber.owner} ${fiber.id.startsWith("#")}`)
+    refused = yield* registry.value.interrupt(fibers[0]!.id).pipe(
+      Effect.match({ onFailure: error => error.message, onSuccess: () => "interrupted" })
+    )
+    yield* h.send("SIGTERM")
+  }))
+  await h.run(session)
+  expect(listed).toEqual(["processes service true", "shell service true"])
+  expect(refused).toMatch(/^#\d+ runs the processes service, which the service manager stops$/)
+})
+
+test("a job's fiber can be interrupted and leaves the registry when it ends", async () => {
+  const registry = makeFiberRegistry()
+  const result = await Effect.runPromise(Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(Effect.never)
+    const id = yield* registry.register("sleep", "job", fiber)
+    const before = (yield* registry.list).map(info => info.id)
+    yield* registry.interrupt(id)
+    yield* Fiber.await(fiber)
+    return { id, before, after: yield* registry.list, missing: yield* Effect.flip(registry.interrupt(id)) }
+  }))
+  expect(result.before).toEqual([result.id])
+  expect(result.after).toEqual([])
+  expect(result.missing.message).toBe(`no fiber ${result.id}`)
 })

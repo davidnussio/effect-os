@@ -10,7 +10,7 @@ import { InputError } from "./errors"
 import { Procfs } from "./procfs"
 import { apply, elementOf, plan } from "./pipeline"
 import { renderJson, renderRows, renderText } from "./render"
-import { currentDirectory, Session } from "./session"
+import { currentDirectory, sessionLayer } from "./session"
 
 
 // Schema issues name the input field. Show them with the command's synopsis.
@@ -120,7 +120,7 @@ const session = (open: () => NodeJS.ReadableStream) => Effect.scoped(Effect.gen(
 
   const lines = terminal[Symbol.asyncIterator]()
 
-  yield* print("\nWelcome to EffectOS v0.5-dev\n")
+  yield* print("\nWelcome to EffectOS v0.6-dev\n")
   yield* print(`Bun ${Bun.version}\n`)
   yield* print(`PID: ${process.pid}\n`)
   if (process.pid === 1) {
@@ -159,7 +159,7 @@ const session = (open: () => NodeJS.ReadableStream) => Effect.scoped(Effect.gen(
 
 /** Runs one shell session until the input ends. Each session has its own cwd. */
 export const shell = (open: () => NodeJS.ReadableStream) =>
-  session(open).pipe(Effect.provide(Layer.merge(Session.layer(process.cwd()), Procfs.layer())))
+  session(open).pipe(Effect.provide(Layer.merge(sessionLayer(process.cwd()), Procfs.layer())))
 
 /** Each session reopens the console, so init can start a new one after EOF. */
 export const consoleShell = shell(() => createReadStream("/dev/console"))
