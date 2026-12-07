@@ -1,6 +1,6 @@
 # EffectOS roadmap
 
-The v0.2 image boots the compiled Bun ELF directly at `/init` from a minimal initramfs. PID 1 mounts its three early filesystems from TypeScript, supervises the serial shell, reaps adopted children and powers the guest off on request. In v0.3 all ten milestone commands run through a typed registry, render as text or schema-encoded JSON, and describe themselves as MCP tools. The next milestone is typed pipelines.
+The v0.2 image boots the compiled Bun ELF directly at `/init` from a minimal initramfs. PID 1 mounts its three early filesystems from TypeScript, supervises the serial shell, reaps adopted children and powers the guest off on request. In v0.3 all ten milestone commands run through a typed registry and describe themselves as MCP tools. In v0.4 their results flow through typed pipelines and render as a table, JSON, CSV or text. The next milestone is the Layer-based service manager.
 
 ## Design principles
 
@@ -52,10 +52,10 @@ Run `./scripts/verify-build.sh` to repeat the build comparison and serial checks
 
 ## v0.4 — Structured output and typed pipelines
 
-- [ ] **Parse pipelines into typed stages.** Support `ls /etc | filter size > 1MB | sort size desc | select name size`. Check each stage against the element schema of the previous one before running the pipeline, and reject an unknown field or incompatible comparison with a message that names it. Decode units such as `1MB` and `5m` through the schema.
-- [ ] **Add the generic stages.** Implement `filter`, `sort`, `select` and `take` over schema fields. They transform `Stream.Stream<A, E, R>` values and never format or reparse text between stages.
-- [ ] **Render at the end of the pipeline.** Provide table, JSON, CSV and text renderers, selected with a final stage such as `| json`. The table is the console default. Compare the JSON output on the guest console with the result of the same pipeline called from TypeScript.
-- [ ] **Stop pipelines cleanly.** Interrupting a pipeline stops every stage and closes their scopes. Host tests verify that an interrupted `ps | filter … | take 1` leaves no open file handles or fibers.
+- [x] **Parse pipelines into typed stages.** The [planner](src/pipeline.ts) reads the element's fields from the schema AST before the source command runs. It rejects an unknown field, a comparison that does not fit the field, a bad literal, an unknown stage or a renderer that is not last, and names the stage and the field. `ls /etc | filter size > 1MB | sort size desc | select name size` works as written. `Bytes` and `Seconds` schemas carry a unit annotation, so `1MB`, `4KiB`, `90s`, `5m` and `"2 hours"` decode through Effect's `ByteSize` and `Duration`. Host tests check that no planning error reads procfs.
+- [x] **Add the generic stages.** [`filter`, `sort`, `select` and `take`](src/stages.ts) map a `Stream.Stream<A, E, R>` and keep its error and service types. From TypeScript they are typed by field name, and `select` narrows the element type with `Pick`. Text appears only in the final renderer.
+- [x] **Render at the end of the pipeline.** `table` is the default and right-aligns numbers; `json`, `csv` and `text` are the other renderers. JSON and CSV encode rows with the final element schema. A host test compares the shell's JSON with the same pipeline written in TypeScript. In the guest, `ls /lib | select name type size | json` produced the same bytes as that pipeline run from TypeScript on the host against `/lib` extracted from the same archive. The guest also ran filters on `ps`, `ls /` and `mount`, CSV output and a planning error.
+- [x] **Stop pipelines cleanly.** Host tests use a procfs fake that counts open reads. `ps | filter pid > 0 | take 1` over 10,000 processes read the files of at most three processes and left no read open. Interrupting `ps | filter pid > 0 | sort pid desc` mid-scan closed every open read, and no further read happened afterwards.
 
 ## v0.5 — Layer-based service manager
 

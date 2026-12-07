@@ -1,6 +1,6 @@
 # Commands, pipelines, JSON and MCP
 
-This note records how the v0.3 command registry prepares the typed pipelines of v0.4 and the MCP adapter of v0.7. The code it describes is in [src/command.ts](../../src/command.ts), [src/render.ts](../../src/render.ts), [src/shell.ts](../../src/shell.ts) and [src/adapters/mcp.ts](../../src/adapters/mcp.ts).
+This note records how the command registry supports the typed pipelines of v0.4 and prepares the MCP adapter of v0.7. The code it describes is in [src/command.ts](../../src/command.ts), [src/render.ts](../../src/render.ts), [src/shell.ts](../../src/shell.ts) and [src/adapters/mcp.ts](../../src/adapters/mcp.ts).
 
 ## One contract, several adapters
 
@@ -30,26 +30,26 @@ Adapters own everything that depends on where a call comes from: parsing, format
 
 `registry.stream(name, input)` keeps the element, error and service types of the named command. Only streaming commands are accepted; the compiler rejects `registry.stream("free", {})`.
 
-## Pipelines in v0.4
+## Pipelines
 
-A pipeline will be one source command followed by stages:
+A pipeline is one source command followed by stages ([src/pipeline.ts](../../src/pipeline.ts), [src/stages.ts](../../src/stages.ts)):
 
 ```text
-ps | filter threads > 4 | sort residentBytes desc | select pid name residentBytes | json
+ps | filter residentBytes > 4MB | sort residentBytes desc | select pid name residentBytes | json
 ```
 
-- The source must be a streaming command, or a command whose output is an array.
-- Each stage maps a `Stream.Stream<A, E, R>` to a `Stream.Stream<B, E | E2, R | R2>`, and knows the schema of its input elements. `filter`, `sort` and `select` look up fields in the element schema before the stream starts, so an unknown field or a comparison with the wrong type is an input error that names the field.
-- Literals such as `100MB` or `5m` decode through the field's schema, never through text matching.
-- A renderer ends the pipeline. Without one, the shell renders a table. No stage formats or reparses text.
-
-v0.3 already parses unquoted `|` into segments and accepts exactly one stage, `json`. Any other stage is rejected before the command runs.
+- **Source.** A streaming command supplies its stream. A command whose output is an array of records supplies its items, and one returning a single record supplies one row. Any other output supports only `| json`.
+- **Planning.** Before the command runs, the planner reads the element's fields from the schema AST: number (with an optional unit), text, a fixed set of values, true or false, a date and time, or a field that cannot be compared. It checks every field name, comparison and literal, and `select` narrows the element seen by later stages. Errors name the stage and the field.
+- **Units.** `Bytes` and `Seconds` are number schemas with an `effectos/unit` annotation. A filter on such a field decodes `100MB`, `4KiB`, `90s`, `5m` or `"2 hours"` with Effect's `ByteSize` and `Duration`. Plain numbers, set values, booleans, ISO dates and `null` for optional fields decode the same way, from the field's schema.
+- **Stages.** `filter`, `sort`, `select` and `take` map a `Stream.Stream<A, E, R>` to another stream and keep `E` and `R`. From TypeScript they are typed by field name: `Stages.select(["pid", "name"])` turns a stream of `ProcessEntry` into a stream of `Pick<ProcessEntry, "pid" | "name">`. `sort` collects its input; the others stream.
+- **Rendering.** The last stage may choose `table` (the default), `json`, `csv` or `text`. JSON and CSV encode the rows with the schema of the final element, so dates are ISO strings. The table right-aligns number columns. Text prints values separated by tabs, without a header.
+- **Interruption.** Interrupting a pipeline interrupts its stream, which closes every scope opened by its stages. `take` ends the stream early, which also stops the source.
 
 ## JSON
 
 `renderJson` encodes a result with `Schema.toCodecJson(command.output)`. The schema decides the representation: a `DateTimeUtcFromString` field becomes an ISO string, and a command without output becomes `null`. The same encoding will serve JSON over MCP and any later HTTP adapter.
 
-Streams render as one JSON array today. NDJSON for long or unbounded streams is a v0.4 option, and it needs only the element schema.
+Streams render as one JSON array. NDJSON for long or unbounded streams would need only the element schema.
 
 ## MCP
 

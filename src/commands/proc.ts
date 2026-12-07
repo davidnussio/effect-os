@@ -1,5 +1,6 @@
 import { Effect, Schema, Stream } from "effect"
 import * as Command from "../command"
+import { Bytes, Seconds } from "../units"
 import { FileSystemError, readEach } from "../errors"
 import { field, parseCmdline, parseKeyValues, parseLoadavg, parseStat, parseUptime, Procfs, ProcfsFormatError } from "../procfs"
 
@@ -10,7 +11,7 @@ export const ProcessEntry = Schema.Struct({
   ppid: Schema.Int,
   state: Schema.String,
   threads: Schema.Int,
-  residentBytes: Schema.Int,
+  residentBytes: Bytes,
   name: Schema.String,
   command: Schema.String
 })
@@ -48,14 +49,14 @@ export const ps = Command.stream({
 })
 
 export const MemoryUsage = Schema.Struct({
-  totalBytes: Schema.Int,
-  usedBytes: Schema.Int,
-  freeBytes: Schema.Int,
-  availableBytes: Schema.Int,
-  buffersBytes: Schema.Int,
-  cachedBytes: Schema.Int,
-  swapTotalBytes: Schema.Int,
-  swapFreeBytes: Schema.Int
+  totalBytes: Bytes,
+  usedBytes: Bytes,
+  freeBytes: Bytes,
+  availableBytes: Bytes,
+  buffersBytes: Bytes,
+  cachedBytes: Bytes,
+  swapTotalBytes: Bytes,
+  swapFreeBytes: Bytes
 })
 
 export const free = Command.make({
@@ -86,7 +87,7 @@ export const free = Command.make({
 })
 
 export const Uptime = Schema.Struct({
-  uptimeSeconds: Schema.Number,
+  uptimeSeconds: Seconds,
   load1: Schema.Number,
   load5: Schema.Number,
   load15: Schema.Number

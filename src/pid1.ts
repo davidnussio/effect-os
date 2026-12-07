@@ -1,4 +1,5 @@
 import { Cause, Clock, Context, Deferred, Effect, Exit, Fiber, Layer, Queue, Scope } from "effect"
+import { writeSync } from "node:fs"
 import { Linux, LinuxLive, mountEarlyFilesystems } from "./linux"
 
 export type ShutdownSignal = "SIGTERM" | "SIGINT"
@@ -50,7 +51,8 @@ export const defaultPolicy: InitPolicy = {
   pollMillis: 50,
   respawnMillis: 1000,
   sweepMillis: 10_000,
-  log: message => Effect.sync(() => { process.stdout.write(`EffectOS init: ${message}\n`) })
+  // Synchronous, so the last lines reach the console before reboot(2) powers off.
+  log: message => Effect.sync(() => { writeSync(1, `EffectOS init: ${message}\n`) })
 }
 
 const describe = (cause: Cause.Cause<unknown>) => {

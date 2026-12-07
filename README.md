@@ -1,6 +1,6 @@
 # EffectOS
 
-EffectOS is an experimental ARM64 Linux userspace built with Bun, TypeScript and Effect v4. Linux starts the compiled Bun executable at `/init` as PID 1. A TypeScript service mounts proc, sysfs and devtmpfs before the serial shell starts. Its commands run inside Bun. Init restarts the shell when it ends, reaps orphaned processes and shuts the guest down on SIGTERM or SIGINT. Each command declares Effect Schema contracts for its input, output and errors and returns typed data. The shell decodes its arguments and renders the result as text, or as JSON with `| json`. The [design note](docs/design/commands.md) explains how the same contracts feed typed pipelines and MCP.
+EffectOS is an experimental ARM64 Linux userspace built with Bun, TypeScript and Effect v4. Linux starts the compiled Bun executable at `/init` as PID 1. A TypeScript service mounts proc, sysfs and devtmpfs before the serial shell starts. Its commands run inside Bun. Init restarts the shell when it ends, reaps orphaned processes and shuts the guest down on SIGTERM or SIGINT. Each command declares Effect Schema contracts for its input, output and errors and returns typed data. The shell decodes its arguments, runs typed pipelines such as `ps | filter residentBytes > 10MB | sort pid desc | select pid name` and renders the result as a table, JSON, CSV or text. The [design note](docs/design/commands.md) explains how the same contracts feed typed pipelines and MCP.
 
 The build assembles the initramfs from an empty directory. The [rootfs manifest](scripts/initramfs.mtree) lists the executable, musl loader, shared libraries, mountpoints, OS identification and early console. macOS bsdtar writes the character device `/dev/console` (5, 1) directly into the archive, so an ordinary user can build the image.
 
@@ -25,6 +25,6 @@ For a single build and an interactive boot, run:
 ./boot.sh
 ```
 
-At the guest prompt, try `help`, `ps`, `free`, `uname` or `mount`. Type `poweroff` to shut down the guest, or press **Ctrl+A**, then **X** to quit QEMU. The guest entry point is [src/init.ts](src/init.ts), and PID 1 supervision is in [src/pid1.ts](src/pid1.ts).
+At the guest prompt, try `help`, `free`, `ps | filter pid < 3` or `ls /lib | json`. Type `poweroff` to shut down the guest, or press **Ctrl+A**, then **X** to quit QEMU. The guest entry point is [src/init.ts](src/init.ts), and PID 1 supervision is in [src/pid1.ts](src/pid1.ts).
 
 The architecture and baseline recovery procedure are in [AGENTS.md](AGENTS.md). The milestone plan and its boot checks are in [ROADMAP.md](ROADMAP.md).

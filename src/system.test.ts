@@ -149,10 +149,3 @@ test("json renders through the output schema", async () => {
   expect(json[0]).toEqual({ pid: 1, ppid: 0, state: "S", threads: 9, residentBytes: 52428800, name: "init", command: "/init" })
   expect(JSON.parse(await run(execute(commands, "uptime|json")))).toEqual({ uptimeSeconds: 123.45, load1: 0.1, load5: 0.2, load15: 0.3 })
 })
-
-test("only the json stage is available before v0.4", async () => {
-  const error = await run(Effect.flip(execute(commands, "ps | filter pid > 1")))
-  expect(error.message).toBe(`Unsupported pipeline stage: filter pid > 1. Only "| json" is available.`)
-  const empty = await run(Effect.flip(execute(commands, "| json")))
-  expect(empty.message).toBe("A pipeline must start with a command")
-})

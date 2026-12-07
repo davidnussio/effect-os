@@ -81,6 +81,8 @@ export interface StreamingCommand<
 > extends Command<Name, Input, Schema.$Array<Element>, Failure, R> {
   readonly element: Element
   stream(input: Input["Type"]): Stream.Stream<Element["Type"], Failure["Type"], R>
+  /** Decodes untyped input, then streams the elements. */
+  invokeStream(input: unknown): Stream.Stream<Element["Type"], Failure["Type"] | Schema.SchemaError, R>
 }
 
 export type AnyCommand = Command<string, CommandSchema, CommandSchema, CommandSchema, unknown>
@@ -153,7 +155,8 @@ export const stream = <
     execute: input => Stream.runCollect(definition.stream(input))
   }),
   element: definition.element,
-  stream: definition.stream
+  stream: definition.stream,
+  invokeStream: input => Stream.unwrap(Effect.map(Schema.decodeUnknownEffect(definition.input)(input), definition.stream))
 })
 
 type Named<C, N> = Extract<C, { readonly name: N }>
@@ -163,6 +166,15 @@ export interface Registry<C extends AnyCommand> {
   readonly lookup: (name: string) => Option.Option<C>
   /** Decodes and runs the named command, if it exists. */
   readonly invoke: (name: string, input: unknown) => Option.Option<Effect.Effect<
+    unknown,
+    CommandError<C> | Schema.SchemaError,
+    CommandRequirements<C>
+  >>
+  /**
+   * Decodes input and returns the command's elements as a stream: the
+   * stream of a streaming command, or the items of an array result.
+   */
+  readonly invokeStream: (name: string, input: unknown) => Option.Option<Stream.Stream<
     unknown,
     CommandError<C> | Schema.SchemaError,
     CommandRequirements<C>
@@ -200,6 +212,11 @@ export const registry = <const Commands extends ReadonlyArray<AnyCommand>>(
     // the types its signature derives from the command's literal name.
     run: (name, input) => Effect.suspend(() => byName.get(name)!.execute(input)) as never,
     invoke: (name, input) => Option.map(lookup(name), command => command.invoke(input)) as never,
-    stream: (name, input) => Stream.suspend(() => streaming(name).stream(input)) as never
+    stream: (name, input) => Stream.suspend(() => streaming(name).stream(input)) as never,
+    invokeStream: (name, input) => Option.map(lookup(name), command =>
+      isStreaming(command)
+        ? command.invokeStream(input)
+        : Stream.unwrap(Effect.map(command.invoke(input), result => Stream.fromIterable(Array.isArray(result) ? result : [result])))
+    ) as never
   }
 }

@@ -1,17 +1,17 @@
-import { Effect, Layer, Option, Schema } from "effect"
+import { Effect, Layer, Option, Predicate, Schema, Stream } from "effect"
 import { createReadStream } from "node:fs"
 import { readlink } from "node:fs/promises"
 import { createInterface } from "node:readline"
 import { type AnyCommand, type Registry, usage } from "./command"
+
+export { InputError }
 import { commands } from "./commands"
+import { InputError } from "./errors"
 import { Procfs } from "./procfs"
-import { renderJson, renderText } from "./render"
+import { apply, elementOf, plan } from "./pipeline"
+import { renderJson, renderRows, renderText } from "./render"
 import { currentDirectory, Session } from "./session"
 
-export class InputError extends Schema.TaggedError<InputError>()("InputError", {
-  command: Schema.String,
-  message: Schema.String
-}) {}
 
 // Schema issues name the input field. Show them with the command's synopsis.
 const invalidInput = (command: AnyCommand) => (error: Schema.SchemaError) =>
@@ -73,17 +73,7 @@ export const toInput = (command: AnyCommand, words: ReadonlyArray<string>) => Ef
   return fields
 })
 
-type Format = "text" | "json"
-
-// v0.3 renders at the end of a command. Filtering stages follow in v0.4.
-const outputFormat = (stages: ReadonlyArray<ReadonlyArray<string>>) => Effect.gen(function* () {
-  if (stages.length === 0) return "text" satisfies Format
-  const [stage] = stages
-  if (stages.length === 1 && stage!.length === 1 && stage![0] === "json") return "json" satisfies Format
-  return yield* new InputError({ command: "", message: `Unsupported pipeline stage: ${stages.map(stage => stage.join(" ")).join(" | ") || "(empty)"}. Only "| json" is available.` })
-})
-
-/** Parses one line, runs the command through the registry and renders its result. */
+/** Parses one line, runs the command or pipeline through the registry and renders its result. */
 export const execute = <C extends AnyCommand>(registry: Registry<C>, line: string) => Effect.gen(function* () {
   const [[name, ...args] = [], ...stages] = yield* words(line)
   if (!name) {
@@ -92,13 +82,28 @@ export const execute = <C extends AnyCommand>(registry: Registry<C>, line: strin
   }
   const command = registry.lookup(name)
   if (Option.isNone(command)) return `Unknown command: ${name}\n`
-  const format = yield* outputFormat(stages)
   const input = yield* toInput(command.value, args)
-  // lookup found the command, so invoke returns Some.
-  const result = yield* Option.getOrThrow(registry.invoke(name, input)).pipe(
+  // lookup found the command, so the registry's invoke functions return Some.
+  const run = Option.getOrThrow(registry.invoke(name, input)).pipe(
     Effect.catchIf(Schema.isSchemaError, invalidInput(command.value))
   )
-  return format === "json" ? yield* renderJson(command.value.output, result) : renderText(result)
+  if (stages.length === 0) return renderText(yield* run)
+
+  // Plan every stage before the command runs.
+  const isJsonOnly = stages.length === 1 && stages[0]!.length === 1 && stages[0]![0] === "json"
+  const element = elementOf(command.value.output.ast)
+  if (Option.isNone(element)) {
+    if (isJsonOnly) return yield* renderJson(command.value.output, yield* run)
+    return yield* new InputError({ command: name, message: "returns no records, so the only stage it supports is json" })
+  }
+  const planned = yield* plan(element.value, stages)
+  // A lone json stage keeps the command's own output shape, such as a single record.
+  if (planned.renderOnly && planned.format === "json") return yield* renderJson(command.value.output, yield* run)
+  const source = Option.getOrThrow(registry.invokeStream(name, input)).pipe(Stream.filter(Predicate.isObject))
+  const rows = yield* Stream.runCollect(apply(planned, source)).pipe(
+    Effect.catchIf(Schema.isSchemaError, invalidInput(command.value))
+  )
+  return yield* renderRows(planned.format, planned.element, rows)
 })
 
 const session = (open: () => NodeJS.ReadableStream) => Effect.scoped(Effect.gen(function* () {

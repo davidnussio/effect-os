@@ -3,6 +3,7 @@ import type { Stats } from "node:fs"
 import { lstat, readdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import * as Command from "../command"
+import { Bytes } from "../units"
 import { attempt, FileSystemError, readEach } from "../errors"
 import { currentDirectory, resolvePath, Session } from "../session"
 
@@ -13,7 +14,7 @@ export const FileEntry = Schema.Struct({
   name: Schema.String,
   path: Schema.String,
   type: FileType,
-  size: Schema.Int,
+  size: Bytes,
   modifiedAt: Schema.DateTimeUtcFromString
 })
 export type FileEntry = typeof FileEntry.Type

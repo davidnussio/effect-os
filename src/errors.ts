@@ -1,5 +1,11 @@
 import { Effect, Option, Predicate, Schema, Stream } from "effect"
 
+/** Text input that an adapter could not turn into a command call. */
+export class InputError extends Schema.TaggedError<InputError>()("InputError", {
+  command: Schema.String,
+  message: Schema.String
+}) {}
+
 export class FileSystemError extends Schema.TaggedError<FileSystemError>()("FileSystemError", {
   path: Schema.String,
   code: Schema.String,

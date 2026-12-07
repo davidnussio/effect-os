@@ -24,14 +24,17 @@ mkdir "$second/inspect"
   manifest ../initramfs.cpio.gz > actual.mtree
   diff -u expected.mtree actual.mtree
   echo 'Archive matches the minimal rootfs manifest, including links and /dev/console.'
-  /usr/bin/tar -xf ../initramfs.cpio.gz ./init
+  /usr/bin/tar -xf ../initramfs.cpio.gz ./init ./lib
   [[ -f init && -x init && ! -L init ]]
   description=$(file -b init)
   echo "Archived /init: $description"
   [[ $description == "ELF 64-bit LSB "*"executable, ARM aarch64,"* ]]
 )
+bun scripts/pipeline.ts "$second/inspect" "ls lib | select name type size | json" > build/expected-lib.json
 expect scripts/smoke.exp
 echo 'Release image checks passed, including guest poweroff. Serial transcript saved in build/smoke.log.'
+diff -u build/expected-lib.json build/guest-lib.json
+echo 'The guest pipeline produced the same JSON as the TypeScript pipeline on the host.'
 
 # Linux unpacks concatenated initramfs archives in order. Each test image is a
 # copy of the release archive followed by an overlay.
