@@ -2,6 +2,31 @@
 
 The v0.2 image boots the compiled Bun ELF directly at `/init` from a minimal initramfs. PID 1 mounts its three early filesystems from TypeScript, supervises the serial shell, reaps adopted children and powers the guest off on request. The next milestone is the typed command registry.
 
+## Design principles
+
+EffectOS keeps the Linux kernel and native libraries. It replaces the Unix userspace conventions above them with their Effect equivalents.
+
+| Traditional Unix | EffectOS |
+| --- | --- |
+| A command is an executable | A command is an Effect |
+| Text arguments | Input decoded with Effect Schema |
+| Text output | Typed data, rendered by the shell |
+| Exit code | Typed errors |
+| Byte pipes | Effect Streams |
+| Environment variables | Effect Config |
+| Daemons | Effect services |
+| Implicit dependencies | Context and Layers |
+| Concurrent processes | Linux processes and fibers, kept distinct |
+| Resource cleanup | Scope |
+| Text logs | Structured logging |
+| Debugging | Tracing and metrics |
+| cron | Effect Schedule |
+
+- **Every command has a contract.** A command declares its name, description, input, output and error schemas, and an `execute` function returning `Effect.Effect<Output, Error, Requirements>`. It can be documented, validated, composed and tested without the shell. `ls` returns entries with a name, path, type, size and modification time instead of printing them.
+- **One implementation, three interfaces.** The shell serves people, the TypeScript API serves developers and MCP serves AI agents. All three call the same command registry, which owns schemas, permissions, execution and tracing. A new command is available in all three without adapter-specific code.
+- **Booting builds the dependency graph.** System services are Layers. Starting the system means building their graph, and shutting it down means releasing it in reverse order.
+- **Processes and fibers stay separate.** Fibers share the init process and its privileges. Linux processes provide address-space isolation and kernel-enforced permissions. Untrusted or third-party code runs in a Linux process, never only in a fiber.
+
 ## v0.1 — Verified boot and reproducible build
 
 - [x] Preserve the working kernel, initramfs and launcher alongside the source checkpoint. Recovery instructions and baseline checksums are documented in [AGENTS.md](AGENTS.md).
@@ -21,6 +46,57 @@ Run `./scripts/verify-build.sh` to repeat the build comparison and serial checks
 ## v0.3 — Typed command registry
 
 - [ ] **Define the command contract.** Give each entry a literal name, description, Effect Schema input, output and error contracts, and a handler returning `Effect.Effect<A, E, R>`. Preserve the relationship between command name, arguments and result in TypeScript. Decode shell input at the adapter boundary and let the shell render the returned data.
-- [ ] **Migrate the existing commands.** Implement `pwd`, `cd`, `ls` and `cat` through the registry and keep `pid` and `help` usable. Store cwd in a session service. Verify two sessions can change directories independently and compare a direct TypeScript result with its rendering on the guest console.
+- [ ] **Migrate the existing commands.** Implement `pwd`, `cd`, `ls` and `cat` through the registry and keep `pid`, `run` and `help` usable. `ls` returns file entries with a name, path, type (`file`, `directory` or `symlink`), size and modification time. Store cwd in a session service. Verify two sessions can change directories independently and compare a direct TypeScript result with its rendering on the guest console.
 - [ ] **Add the system commands.** Implement `ps`, `free` and `uptime` from procfs, with explicit units for memory and uptime. Route `uname`, `mount` and `poweroff` through native services. Exercise all ten milestone commands in a Linux boot, running `poweroff` last and checking for guest-initiated shutdown.
 - [ ] **Design for typed pipelines, JSON and MCP.** Give streaming commands an element schema and preserve the item, error and service types in `Stream.Stream<A, E, R>`. Use the registry schemas as the source for JSON rendering and future MCP tool descriptions. Keep transport, formatting and privileged tool exposure in the adapters.
+
+## v0.4 — Structured output and typed pipelines
+
+- [ ] **Parse pipelines into typed stages.** Support `ls /etc | filter size > 1MB | sort size desc | select name size`. Check each stage against the element schema of the previous one before running the pipeline, and reject an unknown field or incompatible comparison with a message that names it. Decode units such as `1MB` and `5m` through the schema.
+- [ ] **Add the generic stages.** Implement `filter`, `sort`, `select` and `take` over schema fields. They transform `Stream.Stream<A, E, R>` values and never format or reparse text between stages.
+- [ ] **Render at the end of the pipeline.** Provide table, JSON, CSV and text renderers, selected with a final stage such as `| json`. The table is the console default. Compare the JSON output on the guest console with the result of the same pipeline called from TypeScript.
+- [ ] **Stop pipelines cleanly.** Interrupting a pipeline stops every stage and closes their scopes. Host tests verify that an interrupted `ps | filter … | take 1` leaves no open file handles or fibers.
+
+## v0.5 — Layer-based service manager
+
+- [ ] **Compose the system from Layers.** Express boot as a Layer graph, for example `KernelLive`, `FileSystemLive`, `MountLive`, `ProcessManagerLive`, `NetworkLive`, `CommandRegistryLive` and `ShellLive`. Replace the fixed shutdown sequence in `src/pid1.ts` with the reverse release order of that graph.
+- [ ] **Track service state.** Record each service's dependencies, status, start time and fibers. Add a `services` command that returns this data. Restart failed services with an Effect Schedule and stop after a configurable limit.
+- [ ] **Read configuration and log in structure.** Load settings with Effect Config from the kernel command line and `/etc`. Emit structured logs to the console and to an in-memory buffer readable with a `logs` command.
+- [ ] **Bring up the network.** Configure loopback and the QEMU virtio-net interface through a native service, with addresses from Config. A command returns interfaces and addresses as typed data.
+- [ ] **Verify failure isolation.** In a test image, make one service fail at startup. Its dependents do not start, the other services and the shell do, `services` reports the failure, and `poweroff` still releases every started service in reverse order.
+
+## v0.6 — Fibers and processes
+
+- [ ] **Manage external processes in a Scope.** A `ProcessManager` service spawns executables, exposes their output as a byte stream with explicit decoders such as `lines`, and kills the process when its scope closes.
+- [ ] **List processes and fibers.** `ps` returns Linux processes and EffectOS fibers as separate kinds with their own fields. Signals apply only to processes, and interruption only to fibers.
+- [ ] **Add job control.** Run a pipeline in the background with `&`, list it with `jobs`, bring it back with `fg` and stop it with `kill`. Give the shell a controlling terminal so Ctrl+C interrupts the foreground job and not init.
+- [ ] **Schedule recurring work.** Replace cron with jobs declared as Effect Schedules, listed and cancelled from the shell.
+- [ ] **Trace commands.** Record a span for each command and pipeline stage, with metrics for duration and failures. A command returns recent traces as typed data.
+- [ ] **Verify cleanup.** In a test guest, interrupt a background pipeline that spawned processes. No fiber remains in `ps`, and no child remains in `/proc`.
+
+## v0.7 — Automatic MCP exposure
+
+- [ ] **Generate tools from the registry.** A generic adapter derives each MCP tool's JSON Schema from the command's input and output schemas and maps typed errors to tool errors. No command contains MCP-specific code.
+- [ ] **Choose a transport.** Serve MCP over a second virtio serial port or over the network. Connect from an MCP client on the host.
+- [ ] **Enforce permissions.** Each command declares its capabilities, such as reading files, writing files, controlling processes or powering off. The adapter exposes only an allowlist from Config, and every call is logged and traced.
+- [ ] **Verify the adapter.** From the host, list the tools, call `ls` and compare the result with the TypeScript API. Calling a command outside the allowlist, such as `poweroff`, returns a typed permission error and leaves the guest running.
+
+## v0.8 — Programmable TypeScript shell
+
+- [ ] **Evaluate TypeScript in the shell.** Commands are available as typed functions, so a session can bind and reuse their results. Completion and help are generated from the schemas.
+- [ ] **Run scripts.** Execute `.ts` files as Effect programs with access to the registry, in a separate Linux process with only the capabilities they declare.
+- [ ] **Verify equivalence.** A script and the equivalent shell pipeline return equal data on the guest.
+
+## v0.9 — Package manager for Effect commands
+
+- [ ] **Define the package format.** A manifest lists the commands, their schemas, required services and capabilities, a version and a content hash. Packages contain bundled JavaScript.
+- [ ] **Install, update and remove packages.** Verify hashes and signatures against a repository, record installed versions in a lockfile and keep installs reproducible. Installed commands join the registry at runtime and appear in the shell, TypeScript and MCP.
+- [ ] **Isolate package code.** Run commands from packages in their own Linux process unless the package is configured as trusted.
+- [ ] **Verify the lifecycle.** Install a sample package and call its command from all three interfaces. Remove it and check that the command is gone. A package with a modified file is rejected.
+
+## v1.0 — Effect-native Linux distribution
+
+- [ ] **Boot from persistent storage.** Mount a root filesystem from a virtio block device and switch to it from the initramfs. An installer prepares the disk.
+- [ ] **Update atomically.** Apply system updates as complete images with rollback to the previous one.
+- [ ] **Stabilize the command contract.** Version the command and service APIs and generate the command reference from the registry schemas.
+- [ ] **Release.** Run every milestone test in CI, keep builds reproducible and boot on at least one ARM64 target besides QEMU.
