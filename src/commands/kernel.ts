@@ -19,9 +19,10 @@ const linux = Effect.flatMap(Effect.serviceOption(Linux), Option.match({
 export const uname = Command.make({
   name: "uname",
   description: "Show kernel and machine identification",
-  input: Schema.Struct({}),
+  input: Command.NoInput,
   output: Uname,
   error: Schema.Union([ProcessError, ServiceUnavailableError]),
+  capabilities: ["read-system"],
   execute: () => Effect.flatMap(linux, service => service.uname)
 })
 
@@ -44,6 +45,7 @@ export const mount = Command.make({
   output: Schema.Array(MountEntry),
   error: Schema.Union([FileSystemError, MountError, ServiceUnavailableError]),
   arguments: { positional: ["type", "target"] },
+  capabilities: ["read-system", "mount"],
   execute: Effect.fn("mount")(function* ({ type, target }) {
     if (type !== undefined && target !== undefined) {
       const service = yield* linux

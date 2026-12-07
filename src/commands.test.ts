@@ -38,7 +38,7 @@ test("command names are unique", () => {
   const make = () => Command.make({
     name: "same",
     description: "",
-    input: Schema.Struct({}),
+    input: Command.NoInput,
     output: Schema.Void,
     error: Schema.Never,
     execute: () => Effect.void
@@ -99,7 +99,8 @@ test("the shell decodes words through the input schema", async () => {
 })
 
 test("quotes group words", async () => {
-  expect(await Effect.runPromise(words(`run sh -c "exit 3" '' a"b c"d`))).toEqual(["run", "sh", "-c", "exit 3", "", "ab cd"])
+  expect(await Effect.runPromise(words(`run sh -c "exit 3" '' a"b c"d`))).toEqual([["run", "sh", "-c", "exit 3", "", "ab cd"]])
+  expect(await Effect.runPromise(words(`cat "a|b"|json`))).toEqual([["cat", "a|b"], ["json"]])
   const error = await Effect.runPromise(Effect.flip(words(`echo "open`)))
   expect(error.message).toBe("Unterminated \" quote")
 })
@@ -127,4 +128,11 @@ test("text rendering", () => {
   expect(renderText({ pid: 1, signal: null })).toBe("pid: 1\nsignal: -\n")
   expect(renderText([{ a: "x", b: 1 }, { a: "long", b: 22 }])).toBe("a     b\nx     1\nlong  22\n")
   expect(renderText([DateTime.makeUnsafe(0)])).toBe("1970-01-01T00:00:00.000Z\n")
+})
+
+test("json encodes dates as ISO strings and an empty result as null", async () => {
+  const [entry] = JSON.parse(await inSession(execute(commands, "ls | json")))
+  expect(entry).toMatchObject({ name: "hello.txt", type: "file", size: 6 })
+  expect(DateTime.formatIso(DateTime.makeUnsafe(entry.modifiedAt))).toBe(entry.modifiedAt)
+  expect(await inSession(execute(commands, "cd sub | json"))).toBe("null\n")
 })

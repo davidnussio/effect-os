@@ -1,9 +1,9 @@
-import { Array as Arr, DateTime, Effect, Option, Ref, Schema } from "effect"
+import { DateTime, Effect, Ref, Schema, Stream } from "effect"
 import type { Stats } from "node:fs"
 import { lstat, readdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import * as Command from "../command"
-import { attempt, FileSystemError } from "../errors"
+import { attempt, FileSystemError, readEach } from "../errors"
 import { currentDirectory, resolvePath, Session } from "../session"
 
 export const FileType = Schema.Literals(["file", "directory", "symlink", "character-device", "block-device", "fifo", "socket"])
@@ -39,7 +39,7 @@ const entry = (path: string, name: string) => Effect.map(attempt(path, () => lst
 export const pwd = Command.make({
   name: "pwd",
   description: "Print the session's working directory",
-  input: Schema.Struct({}),
+  input: Command.NoInput,
   output: Schema.String,
   error: Schema.Never,
   execute: () => currentDirectory
@@ -52,6 +52,7 @@ export const cd = Command.make({
   output: Schema.Void,
   error: FileSystemError,
   arguments: { positional: ["path"] },
+  capabilities: ["read-files"],
   execute: Effect.fn("cd")(function* ({ path = "/" }) {
     const target = yield* resolvePath(path)
     const stats = yield* attempt(target, () => stat(target))
@@ -63,23 +64,19 @@ export const cd = Command.make({
   })
 })
 
-export const ls = Command.make({
+export const ls = Command.stream({
   name: "ls",
   description: "List a directory",
   input: Schema.Struct({ path: Schema.optionalKey(Schema.String) }),
-  output: Schema.Array(FileEntry),
+  element: FileEntry,
   error: FileSystemError,
   arguments: { positional: ["path"] },
-  execute: Effect.fn("ls")(function* ({ path = "." }) {
+  capabilities: ["read-files"],
+  stream: ({ path = "." }) => Stream.unwrap(Effect.gen(function* () {
     const directory = yield* resolvePath(path)
     const names = yield* attempt(directory, () => readdir(directory))
-    // Entries can vanish between readdir and lstat, for example in /proc.
-    const entries = yield* Effect.forEach(names.sort(), name => entry(join(directory, name), name).pipe(
-      Effect.map(Option.some),
-      Effect.catchIf(error => error.code === "ENOENT", () => Effect.succeedNone)
-    ))
-    return Arr.getSomes(entries)
-  })
+    return readEach(names.sort(), name => entry(join(directory, name), name))
+  }))
 })
 
 export const cat = Command.make({
@@ -89,6 +86,7 @@ export const cat = Command.make({
   output: Schema.String,
   error: FileSystemError,
   arguments: { positional: ["path"] },
+  capabilities: ["read-files"],
   execute: Effect.fn("cat")(function* ({ path }) {
     const file = yield* resolvePath(path)
     return yield* attempt(file, () => readFile(file, "utf8"))

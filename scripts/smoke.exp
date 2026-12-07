@@ -98,6 +98,9 @@ proc release_checks {} {
   send -- "mount tmpfs /root\r"
   need_match {(tmpfs +/root +tmpfs)}
   need $root
+  command "uname | json" $root {"machine": "aarch64"}
+  command "ls / | json" $root {"name": "init"} {"modifiedAt": "1970-01-01T00:00:00.000Z"}
+  command "ps | filter pid" $root {Only "| json" is available.}
   command "exit" $root "Cannot terminate PID 1"
   # Ctrl+D ends the session. Init stays alive and opens a new one.
   send -- "\004"

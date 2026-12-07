@@ -11,7 +11,7 @@ type HelpEntry = typeof HelpEntry.Type
 const help = Command.make({
   name: "help",
   description: "List the available commands",
-  input: Schema.Struct({}),
+  input: Command.NoInput,
   output: Schema.Array(HelpEntry),
   error: Schema.Never,
   // The annotation breaks the cycle between help and the registry that lists it.

@@ -5,7 +5,7 @@ import { createInterface } from "node:readline"
 import { type AnyCommand, type Registry, usage } from "./command"
 import { commands } from "./commands"
 import { Procfs } from "./procfs"
-import { renderText } from "./render"
+import { renderJson, renderText } from "./render"
 import { currentDirectory, Session } from "./session"
 
 export class InputError extends Schema.TaggedError<InputError>()("InputError", {
@@ -26,11 +26,18 @@ const describe = (error: unknown): string => {
   return error.cause instanceof Error ? describe(error.cause) : error.message
 }
 
-/** Splits a line into words. Single and double quotes group words. */
+/**
+ * Splits a line into pipeline segments of words. Single and double quotes
+ * group words, and an unquoted `|` separates segments.
+ */
 export const words = (line: string) => Effect.gen(function* () {
-  const result: Array<string> = []
+  const segments: Array<Array<string>> = [[]]
   let word: string | undefined
   let quote: string | undefined
+  const finishWord = () => {
+    if (word !== undefined) segments.at(-1)!.push(word)
+    word = undefined
+  }
   for (const char of line) {
     if (quote) {
       if (char === quote) quote = undefined
@@ -38,16 +45,18 @@ export const words = (line: string) => Effect.gen(function* () {
     } else if (char === "'" || char === "\"") {
       quote = char
       word ??= ""
+    } else if (char === "|") {
+      finishWord()
+      segments.push([])
     } else if (/\s/.test(char)) {
-      if (word !== undefined) result.push(word)
-      word = undefined
+      finishWord()
     } else {
       word = (word ?? "") + char
     }
   }
   if (quote) return yield* new InputError({ command: "", message: `Unterminated ${quote} quote` })
-  if (word !== undefined) result.push(word)
-  return result
+  finishWord()
+  return segments
 })
 
 /** Maps shell words to the command's input fields, before schema decoding. */
@@ -64,18 +73,32 @@ export const toInput = (command: AnyCommand, words: ReadonlyArray<string>) => Ef
   return fields
 })
 
+type Format = "text" | "json"
+
+// v0.3 renders at the end of a command. Filtering stages follow in v0.4.
+const outputFormat = (stages: ReadonlyArray<ReadonlyArray<string>>) => Effect.gen(function* () {
+  if (stages.length === 0) return "text" satisfies Format
+  const [stage] = stages
+  if (stages.length === 1 && stage!.length === 1 && stage![0] === "json") return "json" satisfies Format
+  return yield* new InputError({ command: "", message: `Unsupported pipeline stage: ${stages.map(stage => stage.join(" ")).join(" | ") || "(empty)"}. Only "| json" is available.` })
+})
+
 /** Parses one line, runs the command through the registry and renders its result. */
 export const execute = <C extends AnyCommand>(registry: Registry<C>, line: string) => Effect.gen(function* () {
-  const [name, ...args] = yield* words(line)
-  if (!name) return ""
+  const [[name, ...args] = [], ...stages] = yield* words(line)
+  if (!name) {
+    if (stages.length > 0) return yield* new InputError({ command: "", message: "A pipeline must start with a command" })
+    return ""
+  }
   const command = registry.lookup(name)
   if (Option.isNone(command)) return `Unknown command: ${name}\n`
+  const format = yield* outputFormat(stages)
   const input = yield* toInput(command.value, args)
   // lookup found the command, so invoke returns Some.
   const result = yield* Option.getOrThrow(registry.invoke(name, input)).pipe(
     Effect.catchIf(Schema.isSchemaError, invalidInput(command.value))
   )
-  return renderText(result)
+  return format === "json" ? yield* renderJson(command.value.output, result) : renderText(result)
 })
 
 const session = (open: () => NodeJS.ReadableStream) => Effect.scoped(Effect.gen(function* () {

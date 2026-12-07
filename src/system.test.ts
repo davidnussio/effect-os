@@ -1,13 +1,15 @@
 import { afterAll, beforeAll, expect, test } from "bun:test"
-import { Effect, Exit, Layer } from "effect"
+import { Effect, Exit, Layer, Stream } from "effect"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { commands } from "./commands"
+import type { ProcessEntry } from "./commands/proc"
+import type { FileSystemError } from "./errors"
 import { decodeUtsname, Linux, utsnameBytes } from "./linux"
 import { fakeLinux } from "./linux.fake"
 import { Power } from "./pid1"
-import { parseStat, Procfs } from "./procfs"
+import { parseStat, Procfs, type ProcfsFormatError } from "./procfs"
 import { Session } from "./session"
 import { execute } from "./shell"
 
@@ -132,4 +134,25 @@ test("poweroff asks init through the Power service", async () => {
   const exit = await Effect.runPromise(Effect.exit(commands.run("poweroff", {}).pipe(Effect.provide(power))))
   expect(requested).toBe(true)
   expect(Exit.isFailure(exit)).toBe(true)
+})
+
+test("streaming commands keep the element, error and service types", async () => {
+  const processes: Stream.Stream<ProcessEntry, FileSystemError | ProcfsFormatError, Procfs> = commands.stream("ps", {})
+  // @ts-expect-error free returns one record and has no stream
+  commands.stream("free", {})
+  const first = await run(Stream.runCollect(Stream.take(processes, 1)))
+  expect(first.map(entry => entry.pid)).toEqual([1])
+})
+
+test("json renders through the output schema", async () => {
+  const json = JSON.parse(await run(execute(commands, "ps | json")))
+  expect(json[0]).toEqual({ pid: 1, ppid: 0, state: "S", threads: 9, residentBytes: 52428800, name: "init", command: "/init" })
+  expect(JSON.parse(await run(execute(commands, "uptime|json")))).toEqual({ uptimeSeconds: 123.45, load1: 0.1, load5: 0.2, load15: 0.3 })
+})
+
+test("only the json stage is available before v0.4", async () => {
+  const error = await run(Effect.flip(execute(commands, "ps | filter pid > 1")))
+  expect(error.message).toBe(`Unsupported pipeline stage: filter pid > 1. Only "| json" is available.`)
+  const empty = await run(Effect.flip(execute(commands, "| json")))
+  expect(empty.message).toBe("A pipeline must start with a command")
 })

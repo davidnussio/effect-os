@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option, Schema, Stream } from "effect"
 
 /**
  * How a text adapter such as the shell maps positional arguments to input
@@ -10,15 +10,44 @@ export interface Arguments {
 }
 
 /**
+ * What a command may do to the system. Adapters decide which capabilities
+ * they expose: the console shell allows all of them, while a remote adapter
+ * such as MCP starts from the read-only ones.
+ */
+export type Capability =
+  | "read-files"
+  | "read-system"
+  | "spawn-processes"
+  | "mount"
+  | "power"
+
+export const readOnlyCapabilities: ReadonlyArray<Capability> = ["read-files", "read-system"]
+
+/**
+ * A schema that decodes and encodes without services. Adapters can then
+ * decode input and encode output, for example as JSON, for any command.
+ */
+export type CommandSchema = Schema.Top & {
+  readonly DecodingServices: never
+  readonly EncodingServices: never
+}
+
+/**
+ * Input of a command without arguments: an object with no properties. Its
+ * JSON Schema is an object, as MCP requires, which Schema.Struct({}) is not.
+ */
+export const NoInput = Schema.Record(Schema.String, Schema.Never)
+
+/**
  * The contract every EffectOS command implements. The schemas describe the
  * data at the boundary, so adapters can decode input, document the command
  * and render or serialize its output without knowing the command itself.
  */
 export interface Command<
   Name extends string,
-  Input extends Schema.Constraint,
-  Output extends Schema.Constraint,
-  Failure extends Schema.Constraint,
+  Input extends CommandSchema,
+  Output extends CommandSchema,
+  Failure extends CommandSchema,
   R
 > {
   readonly name: Name
@@ -27,15 +56,37 @@ export interface Command<
   readonly output: Output
   readonly error: Failure
   readonly arguments: Arguments
+  readonly capabilities: ReadonlyArray<Capability>
   // Method syntax keeps commands with different inputs assignable to AnyCommand.
   execute(input: Input["Type"]): Effect.Effect<Output["Type"], Failure["Type"], R>
   /** Decodes untyped input at an adapter boundary, then executes the command. */
   invoke(input: unknown): Effect.Effect<
     Output["Type"],
     Failure["Type"] | Schema.SchemaError,
-    R | Input["DecodingServices"]
+    R
   >
 }
+
+/**
+ * A command that produces its result element by element. Its output is the
+ * array of its elements, so `execute` collects the stream and every adapter
+ * can still treat it as an ordinary command.
+ */
+export interface StreamingCommand<
+  Name extends string,
+  Input extends CommandSchema,
+  Element extends CommandSchema,
+  Failure extends CommandSchema,
+  R
+> extends Command<Name, Input, Schema.$Array<Element>, Failure, R> {
+  readonly element: Element
+  stream(input: Input["Type"]): Stream.Stream<Element["Type"], Failure["Type"], R>
+}
+
+export type AnyCommand = Command<string, CommandSchema, CommandSchema, CommandSchema, unknown>
+export type AnyStreamingCommand = StreamingCommand<string, CommandSchema, CommandSchema, CommandSchema, unknown>
+
+export const isStreaming = (command: AnyCommand): command is AnyStreamingCommand => "stream" in command
 
 /** A synopsis such as `cat <path>`, derived from the argument mapping. */
 export const usage = (command: AnyCommand) => {
@@ -43,28 +94,32 @@ export const usage = (command: AnyCommand) => {
   return [command.name, ...positional.map(name => `<${name}>`), ...(rest ? [`<${rest}...>`] : [])].join(" ")
 }
 
-export type AnyCommand = Command<string, Schema.Constraint, Schema.Constraint, Schema.Constraint, unknown>
+export type CommandInput<C> = C extends Command<string, infer I, CommandSchema, CommandSchema, unknown> ? I["Type"] : never
+export type CommandOutput<C> = C extends Command<string, CommandSchema, infer O, CommandSchema, unknown> ? O["Type"] : never
+export type CommandElement<C> = C extends StreamingCommand<string, CommandSchema, infer A, CommandSchema, unknown> ? A["Type"] : never
+export type CommandError<C> = C extends Command<string, CommandSchema, CommandSchema, infer E, unknown> ? E["Type"] : never
+export type CommandRequirements<C> = C extends Command<string, CommandSchema, CommandSchema, CommandSchema, infer R> ? R : never
 
-export type CommandInput<C> = C extends Command<string, infer I, Schema.Constraint, Schema.Constraint, unknown> ? I["Type"] : never
-export type CommandOutput<C> = C extends Command<string, Schema.Constraint, infer O, Schema.Constraint, unknown> ? O["Type"] : never
-export type CommandError<C> = C extends Command<string, Schema.Constraint, Schema.Constraint, infer E, unknown> ? E["Type"] : never
-export type CommandRequirements<C> = C extends Command<string, infer I, Schema.Constraint, Schema.Constraint, infer R> ? R | I["DecodingServices"] : never
+interface Definition<Name extends string, Input extends CommandSchema, Failure extends CommandSchema> {
+  readonly name: Name
+  readonly description: string
+  readonly input: Input
+  /** Use Schema.Never for a command that cannot fail. */
+  readonly error: Failure
+  readonly arguments?: Arguments
+  /** Leave empty for a command that only reads or changes its own session. */
+  readonly capabilities?: ReadonlyArray<Capability>
+}
 
 /** Infers the literal name and the schema types of a command definition. */
 export const make = <
   const Name extends string,
-  Input extends Schema.Constraint,
-  Output extends Schema.Constraint,
-  Failure extends Schema.Constraint,
+  Input extends CommandSchema,
+  Output extends CommandSchema,
+  Failure extends CommandSchema,
   R = never
->(definition: {
-  readonly name: Name
-  readonly description: string
-  readonly input: Input
+>(definition: Definition<Name, Input, Failure> & {
   readonly output: Output
-  /** Use Schema.Never for a command that cannot fail. */
-  readonly error: Failure
-  readonly arguments?: Arguments
   readonly execute: (input: Input["Type"]) => Effect.Effect<Output["Type"], Failure["Type"], R>
 }): Command<Name, Input, Output, Failure, R> => {
   const decode = Schema.decodeUnknownEffect(definition.input)
@@ -75,10 +130,33 @@ export const make = <
     output: definition.output,
     error: definition.error,
     arguments: definition.arguments ?? {},
+    capabilities: definition.capabilities ?? [],
     execute: definition.execute,
     invoke: input => Effect.flatMap(decode(input), definition.execute)
   }
 }
+
+/** Defines a command whose result is a stream of `element` values. */
+export const stream = <
+  const Name extends string,
+  Input extends CommandSchema,
+  Element extends CommandSchema,
+  Failure extends CommandSchema,
+  R = never
+>(definition: Definition<Name, Input, Failure> & {
+  readonly element: Element
+  readonly stream: (input: Input["Type"]) => Stream.Stream<Element["Type"], Failure["Type"], R>
+}): StreamingCommand<Name, Input, Element, Failure, R> => ({
+  ...make({
+    ...definition,
+    output: Schema.Array(definition.element),
+    execute: input => Stream.runCollect(definition.stream(input))
+  }),
+  element: definition.element,
+  stream: definition.stream
+})
+
+type Named<C, N> = Extract<C, { readonly name: N }>
 
 export interface Registry<C extends AnyCommand> {
   readonly commands: ReadonlyArray<C>
@@ -92,12 +170,13 @@ export interface Registry<C extends AnyCommand> {
   /** Runs a command with already typed input. Its name selects the result types. */
   readonly run: <const N extends C["name"]>(
     name: N,
-    input: CommandInput<Extract<C, { readonly name: N }>>
-  ) => Effect.Effect<
-    CommandOutput<Extract<C, { readonly name: N }>>,
-    CommandError<Extract<C, { readonly name: N }>>,
-    CommandRequirements<Extract<C, { readonly name: N }>>
-  >
+    input: CommandInput<Named<C, N>>
+  ) => Effect.Effect<CommandOutput<Named<C, N>>, CommandError<Named<C, N>>, CommandRequirements<Named<C, N>>>
+  /** Streams the elements of a streaming command, keeping their item, error and service types. */
+  readonly stream: <const N extends Extract<C, AnyStreamingCommand>["name"]>(
+    name: N,
+    input: CommandInput<Named<C, N>>
+  ) => Stream.Stream<CommandElement<Named<C, N>>, CommandError<Named<C, N>>, CommandRequirements<Named<C, N>>>
 }
 
 export const registry = <const Commands extends ReadonlyArray<AnyCommand>>(
@@ -109,14 +188,18 @@ export const registry = <const Commands extends ReadonlyArray<AnyCommand>>(
     byName.set(command.name, command)
   }
   const lookup = (name: string) => Option.fromNullishOr(byName.get(name))
+  const streaming = (name: string) => {
+    const command = byName.get(name)
+    if (command === undefined || !isStreaming(command)) throw new Error(`Not a streaming command: ${name}`)
+    return command
+  }
   return {
     commands,
     lookup,
-    // The map holds the command whose literal name is N, so its execute has the
-    // types that Registry.run declares for N.
-    // A generic C erases the per-command types, so both functions restore the
-    // types their signatures derive from the command's literal name.
+    // A generic C erases the per-command types. Each function below restores
+    // the types its signature derives from the command's literal name.
     run: (name, input) => Effect.suspend(() => byName.get(name)!.execute(input)) as never,
-    invoke: (name, input) => Option.map(lookup(name), command => command.invoke(input)) as never
+    invoke: (name, input) => Option.map(lookup(name), command => command.invoke(input)) as never,
+    stream: (name, input) => Stream.suspend(() => streaming(name).stream(input)) as never
   }
 }

@@ -16,9 +16,10 @@ export class PowerError extends Schema.TaggedError<PowerError>()("PowerError", {
 export const pid = Command.make({
   name: "pid",
   description: "Print the process ID of EffectOS",
-  input: Schema.Struct({}),
+  input: Command.NoInput,
   output: Schema.Struct({ pid: Schema.Int }),
   error: Schema.Never,
+  capabilities: ["read-system"],
   execute: () => Effect.sync(() => ({ pid: process.pid }))
 })
 
@@ -43,6 +44,7 @@ export const run = Command.make({
   output: ExitStatus,
   error: SpawnError,
   arguments: { rest: "argv" },
+  capabilities: ["spawn-processes"],
   execute: Effect.fn("run")(function* ({ argv }) {
     const program = argv[0]
     const cwd = yield* currentDirectory
@@ -58,9 +60,10 @@ export const run = Command.make({
 export const poweroff = Command.make({
   name: "poweroff",
   description: "Stop all processes and power off",
-  input: Schema.Struct({}),
+  input: Command.NoInput,
   output: Schema.Void,
   error: PowerError,
+  capabilities: ["power"],
   execute: () => Effect.gen(function* () {
     const power = yield* Effect.serviceOption(Power)
     if (Option.isNone(power)) return yield* new PowerError({ message: "poweroff is only available in PID 1" })

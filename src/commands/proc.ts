@@ -1,6 +1,6 @@
-import { Array as Arr, Effect, Option, Schema } from "effect"
+import { Effect, Schema, Stream } from "effect"
 import * as Command from "../command"
-import { FileSystemError } from "../errors"
+import { FileSystemError, readEach } from "../errors"
 import { field, parseCmdline, parseKeyValues, parseLoadavg, parseStat, parseUptime, Procfs, ProcfsFormatError } from "../procfs"
 
 const ProcfsFailure = Schema.Union([FileSystemError, ProcfsFormatError])
@@ -33,24 +33,18 @@ const processEntry = Effect.fnUntraced(function* (pid: number) {
   } satisfies ProcessEntry
 })
 
-export const ps = Command.make({
+export const ps = Command.stream({
   name: "ps",
   description: "List processes",
-  input: Schema.Struct({}),
-  output: Schema.Array(ProcessEntry),
+  input: Command.NoInput,
+  element: ProcessEntry,
   error: ProcfsFailure,
-  execute: Effect.fn("ps")(function* () {
+  capabilities: ["read-system"],
+  stream: () => Stream.unwrap(Effect.gen(function* () {
     const procfs = yield* Procfs
-    const entries = yield* Effect.forEach(yield* procfs.pids, pid => processEntry(pid).pipe(
-      Effect.map(Option.some),
-      // A process can exit between the directory scan and reading its files.
-      Effect.catchIf(
-        error => error._tag === "FileSystemError" && (error.code === "ENOENT" || error.code === "ESRCH"),
-        () => Effect.succeedNone
-      )
-    ))
-    return Arr.getSomes(entries)
-  })
+    // A process can exit between the directory scan and reading its files.
+    return readEach(yield* procfs.pids, processEntry)
+  }))
 })
 
 export const MemoryUsage = Schema.Struct({
@@ -67,9 +61,10 @@ export const MemoryUsage = Schema.Struct({
 export const free = Command.make({
   name: "free",
   description: "Show memory usage in bytes",
-  input: Schema.Struct({}),
+  input: Command.NoInput,
   output: MemoryUsage,
   error: ProcfsFailure,
+  capabilities: ["read-system"],
   execute: Effect.fn("free")(function* () {
     const procfs = yield* Procfs
     const meminfo = parseKeyValues(yield* procfs.read("meminfo"))
@@ -100,9 +95,10 @@ export const Uptime = Schema.Struct({
 export const uptime = Command.make({
   name: "uptime",
   description: "Show time since boot in seconds and load averages",
-  input: Schema.Struct({}),
+  input: Command.NoInput,
   output: Uptime,
   error: ProcfsFailure,
+  capabilities: ["read-system"],
   execute: Effect.fn("uptime")(function* () {
     const procfs = yield* Procfs
     const uptimeSeconds = yield* Effect.flatMap(procfs.read("uptime"), text => parseUptime("uptime", text))

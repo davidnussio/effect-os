@@ -1,4 +1,5 @@
-import { DateTime, Predicate } from "effect"
+import { DateTime, Effect, Predicate, Schema } from "effect"
+import type { CommandSchema } from "./command"
 
 const scalar = (value: unknown): string =>
   value === null || value === undefined ? "-"
@@ -35,3 +36,14 @@ export const renderText = (value: unknown): string => {
   }
   return `${scalar(value)}\n`
 }
+
+/**
+ * Encodes a result with the command's output schema into its canonical JSON
+ * form, for example DateTime values as ISO strings. The schema, not the
+ * value's runtime shape, decides the representation.
+ */
+export const renderJson = (schema: CommandSchema, value: unknown) =>
+  Effect.map(
+    Schema.encodeUnknownEffect(Schema.toCodecJson(schema))(value),
+    json => `${JSON.stringify(json ?? null, null, 2)}\n`
+  )
