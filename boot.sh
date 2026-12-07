@@ -11,6 +11,6 @@ exec qemu-system-aarch64 \
   -m 1024 \
   -kernel build/vmlinuz-virt \
   -initrd "${EFFECTOS_INITRD:-build/initramfs.cpio.gz}" \
-  -append "console=ttyAMA0 rdinit=/init quiet" \
+  -append "console=ttyAMA0 rdinit=/init quiet ${EFFECTOS_CMDLINE:-}" \
   -nographic \
   -no-reboot

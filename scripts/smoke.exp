@@ -121,6 +121,8 @@ proc release_checks {} {
   need "Welcome to EffectOS v0.5-dev"
   need $root
   command "pid" $root "pid: 1\r"
+  command "logs | filter service = shell | select level message | text" $root "\nInfo\tsession ended\r" "\nInfo\trestarting\r"
+  command "config | filter source != default | text" $root "\nshell.respawnSeconds\t1\tfile\r"
   # poweroff is the last of the ten milestone commands.
   send -- "poweroff\r"
   need "EffectOS init: poweroff requested, shutting down"
@@ -135,6 +137,7 @@ proc release_checks {} {
 proc supervision_checks {} {
   global root
   need $root
+  command "config | filter source = cmdline | text" $root "\nprocesses.termGraceSeconds\t1\tcmdline\r"
   # Bun reaps its own child and reports the status.
   command "run /test/helper exit 7" $root "status: 7\r"
   # The orphan is adopted by PID 1 and must be reaped after it exits.
@@ -153,7 +156,7 @@ proc supervision_checks {} {
   need $root
   send -- "run /test/helper kill 2 1\r"
   need "EffectOS init: SIGINT received, shutting down"
-  need "EffectOS processes: still running after 3000 ms, sending SIGKILL"
+  need "EffectOS processes: still running after 1 s, sending SIGKILL"
   expect_poweroff
 }
 

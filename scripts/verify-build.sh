@@ -50,7 +50,9 @@ test_image() {
 mkdir -p "$second/supervision/test"
 install -m 0755 build/test-helper "$second/supervision/test/helper"
 test_image supervision "$second/supervision"
-EFFECTOS_INITRD="$second/supervision.cpio.gz" expect scripts/smoke.exp supervision
+# The kernel command line shortens the SIGTERM grace period of this guest.
+EFFECTOS_CMDLINE="effectos.processes.termGraceSeconds=1" \
+  EFFECTOS_INITRD="$second/supervision.cpio.gz" expect scripts/smoke.exp supervision
 echo 'Supervision checks passed. Serial transcript saved in build/supervision.log.'
 
 # Replace the empty /sys directory with a dangling symlink to exercise ENOENT

@@ -61,6 +61,7 @@ cp -R src package.json bun.lock tsconfig.json "$work/project/"
 )
 
 printf '%s\n' 'NAME="EffectOS"' 'VERSION="0.5-dev"' > "$root/etc/os-release"
+cp scripts/effectos.conf "$root/etc/effectos.conf"
 
 # mtree supplies the guest modes, symlinks and console device. Passing through
 # ustar drops host inode and filesystem numbers before bsdtar writes newc.

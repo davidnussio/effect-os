@@ -1,4 +1,5 @@
 import { Cause, Clock, Context, DateTime, Effect, Exit, Layer, Ref, Schedule, Schema, Scope } from "effect"
+import { log } from "./logs"
 
 /**
  * The service manager. A system service is a Layer with a name, the names
@@ -23,23 +24,23 @@ export const ServiceInfo = Schema.Struct({
 })
 export type ServiceInfo = typeof ServiceInfo.Type
 
-export interface ServiceDefinition<Name extends string, Out, E, In> {
+export interface ServiceDefinition<Name extends string, Out, E, In, RunIn = never> {
   readonly name: Name
   readonly description: string
   /** Services that must be running first. Their layers provide `In`. */
   readonly dependencies: ReadonlyArray<string>
   readonly layer: Layer.Layer<Out, E, In>
-  /** Background work. The manager restarts it when it fails. */
-  readonly run?: Effect.Effect<void, unknown, Out | In> | undefined
+  /** Background work, with the service's own output and its dependencies' services. The manager restarts it when it fails. */
+  readonly run?: Effect.Effect<void, unknown, Out | RunIn> | undefined
 }
 
 // Layer is invariant in what it provides, so a list of different services
 // needs `any` there. ServiceGraph.add keeps each service's own types checked.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-type AnyService = ServiceDefinition<string, any, unknown, unknown>
+type AnyService = ServiceDefinition<string, any, unknown, unknown, unknown>
 
-export const define = <const Name extends string, Out, E = never, In = never>(
-  definition: ServiceDefinition<Name, Out, E, In>
+export const define = <const Name extends string, Out, E = never, In = never, RunIn = never>(
+  definition: ServiceDefinition<Name, Out, E, In, RunIn>
 ) => definition
 
 /**
@@ -54,7 +55,9 @@ export class ServiceGraph<Provided> {
     return new ServiceGraph<Base>([])
   }
 
-  add<Out, E, In extends Provided>(service: ServiceDefinition<string, Out, E, In>): ServiceGraph<Provided | Out> {
+  add<Out, E, In extends Provided, RunIn extends Provided | Out>(
+    service: ServiceDefinition<string, Out, E, In, RunIn>
+  ): ServiceGraph<Provided | Out> {
     const names = new Set(this.services.map(existing => existing.name))
     if (names.has(service.name)) throw new Error(`Duplicate service: ${service.name}`)
     const unknown = service.dependencies.filter(dependency => !names.has(dependency))
@@ -71,7 +74,6 @@ export interface ManagerOptions {
   /** How often and how fast a failed `run` restarts. */
   readonly restartLimit: number
   readonly restartDelayMillis: number
-  readonly log: (service: string, message: string) => Effect.Effect<void>
 }
 
 const describe = (cause: Cause.Cause<unknown>) => {
@@ -99,13 +101,13 @@ export const makeManager = Effect.fnUntraced(function* (options: ManagerOptions)
       Effect.andThen(run),
       // Interruption is shutdown, not a failure to restart.
       Effect.catchCause(cause => Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.fail(describe(cause))),
-      Effect.tapError(message => options.log(service.name, `failed: ${message}`))
+      Effect.tapError(message => log(service.name, `failed: ${message}`, "Warn"))
     )
     return attempt.pipe(
       Effect.retry(restartPolicy(service.name)),
       Effect.catch(message => Effect.andThen(
         update(service.name, { status: "failed", error: message }),
-        options.log(service.name, `gave up after ${options.restartLimit} restarts`)
+        log(service.name, `gave up after ${options.restartLimit} restarts`, "Error")
       ))
     )
   }
@@ -136,7 +138,7 @@ export const makeManager = Effect.fnUntraced(function* (options: ManagerOptions)
       const missing = service.dependencies.filter(dependency => !running.has(dependency))
       if (missing.length > 0) {
         yield* update(service.name, { status: "blocked", error: `needs ${missing.join(", ")}` })
-        yield* options.log(service.name, `not started: needs ${missing.join(", ")}`)
+        yield* log(service.name, `not started: needs ${missing.join(", ")}`, "Warn")
         continue
       }
       yield* update(service.name, { status: "starting", error: null })
@@ -145,12 +147,13 @@ export const makeManager = Effect.fnUntraced(function* (options: ManagerOptions)
       yield* Scope.addFinalizer(serviceScope, update(service.name, { status: "stopped", fiber: null }))
       const built = yield* Layer.buildWithScope(service.layer, serviceScope).pipe(
         Effect.provideContext(context as Context.Context<unknown>),
+        Effect.annotateLogs({ service: service.name }),
         Effect.exit
       )
       if (Exit.isFailure(built)) {
         yield* Scope.close(serviceScope, Exit.void)
         yield* update(service.name, { status: "failed", error: describe(built.cause) })
-        yield* options.log(service.name, `failed to start: ${describe(built.cause)}`)
+        yield* log(service.name, `failed to start: ${describe(built.cause)}`, "Error")
         continue
       }
       context = Context.merge(context, built.value)
@@ -159,6 +162,7 @@ export const makeManager = Effect.fnUntraced(function* (options: ManagerOptions)
       if (service.run) {
         const fiber = yield* supervise(service, service.run).pipe(
           Effect.provideContext(context as Context.Context<unknown>),
+          Effect.annotateLogs({ service: service.name }),
           Effect.forkIn(serviceScope)
         )
         yield* update(service.name, { fiber: `#${fiber.id}` })
@@ -166,7 +170,7 @@ export const makeManager = Effect.fnUntraced(function* (options: ManagerOptions)
       // Registered last, so it runs first when the service is released.
       yield* Scope.addFinalizer(serviceScope, Effect.andThen(
         update(service.name, { status: "stopping" }),
-        options.log(service.name, "stopping")
+        log(service.name, "stopping")
       ))
     }
   })

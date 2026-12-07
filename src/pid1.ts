@@ -1,8 +1,10 @@
-import { Cause, Clock, Context, Deferred, Effect, Exit, Layer, Queue, Scope } from "effect"
-import { writeSync } from "node:fs"
+import { Cause, Clock, Context, Deferred, Effect, Exit, Layer, Logger, Queue, Scope } from "effect"
+import { readFile } from "node:fs/promises"
 import { Linux, LinuxLive } from "./linux"
+import { bufferLogger, consoleLogger, log, LogBuffer, makeLogBuffer } from "./logs"
 import { Procfs } from "./procfs"
 import { define, makeManager, ServiceGraph, ServiceManager } from "./services"
+import { type ConfigSources, loadSettings, Settings } from "./settings"
 
 export type ShutdownSignal = "SIGTERM" | "SIGINT"
 export type InitSignal = ShutdownSignal | "SIGCHLD"
@@ -48,33 +50,28 @@ export interface InitOptions {
   readonly procfs: Layer.Layer<Procfs>
   /** One shell session. The shell service starts a new one when it ends. */
   readonly session: Effect.Effect<void, unknown>
-  /** Time between SIGTERM and SIGKILL for the remaining processes. */
-  readonly termGraceMillis: number
-  /** Time allowed after SIGKILL before init powers off anyway. */
-  readonly killGraceMillis: number
+  /** Reads the kernel command line and /etc/effectos.conf for the config service. */
+  readonly readConfig: Effect.Effect<ConfigSources>
+  /** Interval between checks for remaining children during shutdown. */
   readonly pollMillis: number
-  /** Minimum time between two shell sessions. */
-  readonly respawnMillis: number
-  /** Reaper sweep without a SIGCHLD. */
-  readonly sweepMillis: number
   readonly restartLimit: number
   readonly restartDelayMillis: number
-  readonly log: (service: string, message: string) => Effect.Effect<void>
+  /** Entries kept for the logs command. */
+  readonly logCapacity: number
 }
+
+const readOptional = (path: string) =>
+  Effect.tryPromise(() => readFile(path, "utf8")).pipe(Effect.orElseSucceed(() => ""))
 
 export const defaultOptions = {
   kernel: LinuxLive,
   signals: SignalsLive,
   procfs: Procfs.layer(),
-  termGraceMillis: 3000,
-  killGraceMillis: 1000,
+  readConfig: Effect.all({ cmdline: readOptional("/proc/cmdline"), file: readOptional("/etc/effectos.conf") }),
   pollMillis: 50,
-  respawnMillis: 1000,
-  sweepMillis: 10_000,
   restartLimit: 5,
   restartDelayMillis: 100,
-  // Synchronous, so the last lines reach the console before reboot(2) powers off.
-  log: (service: string, message: string) => Effect.sync(() => { writeSync(1, `EffectOS ${service}: ${message}\n`) })
+  logCapacity: 1000
 } satisfies Omit<InitOptions, "session">
 
 const describe = (cause: Cause.Cause<unknown>) => {
@@ -95,26 +92,27 @@ const mount = (name: string, filesystem: string, target: string) => define({
 /** Stops every process: SIGTERM, a grace period, then SIGKILL for the rest. */
 const stopProcesses = (options: InitOptions) => Effect.gen(function* () {
   const linux = yield* Linux
-  const log = (message: string) => options.log("processes", message)
-  const reap = linux.reapAdopted.pipe(Effect.catchCause(cause => log(`reaper: ${describe(cause)}`)))
+  const { processes } = (yield* Settings).values
+  const report = (message: string) => log("processes", message, "Warn")
+  const reap = linux.reapAdopted.pipe(Effect.catchCause(cause => report(`reaper: ${describe(cause)}`)))
   // Returns true when init has no children left, either running or exited.
   const drain = (timeoutMillis: number) => Effect.gen(function* () {
     const deadline = (yield* Clock.currentTimeMillis) + timeoutMillis
     while (true) {
       yield* reap
-      const pending = yield* linux.childrenPending.pipe(Effect.catch(error => log(error.message).pipe(Effect.as(true))))
+      const pending = yield* linux.childrenPending.pipe(Effect.catch(error => report(error.message).pipe(Effect.as(true))))
       if (!pending) return true
       if ((yield* Clock.currentTimeMillis) >= deadline) return false
       yield* Effect.sleep(options.pollMillis)
     }
   })
-  const signalAll = (force: boolean) => linux.stopChildren(force).pipe(Effect.catch(error => log(error.message)))
+  const signalAll = (force: boolean) => linux.stopChildren(force).pipe(Effect.catch(error => report(error.message)))
 
   yield* signalAll(false)
-  if (!(yield* drain(options.termGraceMillis))) {
-    yield* log(`still running after ${options.termGraceMillis} ms, sending SIGKILL`)
+  if (!(yield* drain(processes.termGraceSeconds * 1000))) {
+    yield* report(`still running after ${processes.termGraceSeconds} s, sending SIGKILL`)
     yield* signalAll(true)
-    if (!(yield* drain(options.killGraceMillis))) yield* log("some processes did not exit")
+    if (!(yield* drain(processes.killGraceSeconds * 1000))) yield* report("some processes did not exit")
   }
 })
 
@@ -137,9 +135,9 @@ export const initGraph = (options: InitOptions) => ServiceGraph.make<ShutdownReq
         if (signal !== "SIGCHLD") Deferred.doneUnsafe(shutdown, Effect.succeed(signal))
       })
       // Every service started after power is released before this runs.
-      yield* Effect.addFinalizer(() => options.log("power", "powering off").pipe(
+      yield* Effect.addFinalizer(() => log("power", "powering off").pipe(
         Effect.andThen(linux.poweroff),
-        Effect.catch(error => options.log("power", error.message))
+        Effect.catch(error => log("power", error.message, "Error"))
       ))
       return Power.of({ poweroff: Deferred.succeed(shutdown, "poweroff").pipe(Effect.andThen(Effect.never)) })
     }))
@@ -147,11 +145,17 @@ export const initGraph = (options: InitOptions) => ServiceGraph.make<ShutdownReq
   .add(mount("mount-proc", "proc", "/proc"))
   .add(mount("mount-sys", "sysfs", "/sys"))
   .add(mount("mount-dev", "devtmpfs", "/dev"))
+  .add(define({
+    name: "config",
+    description: "Settings from the kernel command line and /etc/effectos.conf",
+    dependencies: ["mount-proc"],
+    layer: Layer.effect(Settings, Effect.flatMap(options.readConfig, loadSettings))
+  }))
   .add(define({ name: "procfs", description: "Reads /proc", dependencies: ["mount-proc"], layer: options.procfs }))
   .add(define({
     name: "processes",
     description: "Reaps adopted children; stops every process when released",
-    dependencies: ["kernel", "signals", "mount-proc"],
+    dependencies: ["kernel", "signals", "mount-proc", "config"],
     layer: Layer.effect(ChildExits, Effect.gen(function* () {
       const signals = yield* Signals
       const exits = yield* Queue.sliding<void>(1)
@@ -162,26 +166,28 @@ export const initGraph = (options: InitOptions) => ServiceGraph.make<ShutdownReq
     run: Effect.gen(function* () {
       const linux = yield* Linux
       const exits = yield* ChildExits
-      const reap = linux.reapAdopted.pipe(Effect.catchCause(cause => options.log("processes", `reaper: ${describe(cause)}`)))
+      const { processes } = (yield* Settings).values
+      const reap = linux.reapAdopted.pipe(Effect.catchCause(cause => Effect.logWarning(`reaper: ${describe(cause)}`)))
       // Each sweep reaps every exited adopted child, so one queued notification is enough.
       yield* Effect.all([
         Effect.forever(Effect.andThen(Queue.take(exits), reap)),
-        Effect.forever(Effect.andThen(Effect.sleep(options.sweepMillis), reap))
+        Effect.forever(Effect.andThen(Effect.sleep(processes.sweepSeconds * 1000), reap))
       ], { concurrency: "unbounded", discard: true })
     })
   }))
   .add(define({
     name: "shell",
     description: "Serial console shell, restarted when a session ends",
-    dependencies: ["procfs", "power", "processes"],
+    dependencies: ["config", "procfs", "power", "processes"],
     layer: Layer.empty,
     run: Effect.forever(Effect.gen(function* () {
+      const respawnMillis = (yield* Settings).values.shell.respawnSeconds * 1000
       const started = yield* Clock.currentTimeMillis
       const exit = yield* Effect.exit(options.session)
-      yield* options.log("shell", Exit.isSuccess(exit) ? "session ended" : `session failed: ${describe(exit.cause)}`)
+      yield* Exit.isSuccess(exit) ? Effect.logInfo("session ended") : Effect.logWarning(`session failed: ${describe(exit.cause)}`)
       const elapsed = (yield* Clock.currentTimeMillis) - started
-      if (elapsed < options.respawnMillis) yield* Effect.sleep(options.respawnMillis - elapsed)
-      yield* options.log("shell", "restarting")
+      if (elapsed < respawnMillis) yield* Effect.sleep(respawnMillis - elapsed)
+      yield* Effect.logInfo("restarting")
     }))
   }))
 
@@ -192,32 +198,44 @@ const idle = Effect.forever(Effect.sleep("1 hour"))
  * Starts the init services and waits for a shutdown request, then releases
  * them in reverse order. On real hardware releasing `power` never returns.
  */
-export const boot = (options: InitOptions) => Effect.scoped(Effect.gen(function* () {
-  yield* Effect.forkScoped(idle)
-  const shutdown = yield* Deferred.make<ShutdownReason>()
-  const manager = yield* makeManager(options)
-  const services = yield* Scope.make()
-  const base = Context.make(ShutdownRequest, shutdown).pipe(Context.add(ServiceManager, manager.service))
-  yield* manager.start(initGraph(options), base).pipe(Effect.provideService(Scope.Scope, services))
+export const boot = (options: InitOptions) => {
+  const buffer = makeLogBuffer(options.logCapacity)
+  return Effect.scoped(Effect.gen(function* () {
+    yield* Effect.forkScoped(idle)
+    const shutdown = yield* Deferred.make<ShutdownReason>()
+    const manager = yield* makeManager(options)
+    const services = yield* Scope.make()
+    const base = Context.make(ShutdownRequest, shutdown).pipe(
+      Context.add(ServiceManager, manager.service),
+      Context.add(LogBuffer, buffer)
+    )
+    yield* manager.start(initGraph(options), base).pipe(Effect.provideService(Scope.Scope, services))
 
-  const reason = yield* Deferred.await(shutdown)
-  yield* options.log("init", `${reason === "poweroff" ? "poweroff requested" : `${reason} received`}, shutting down`)
-  yield* Scope.close(services, Exit.void)
-}))
+    const reason = yield* Deferred.await(shutdown)
+    yield* log("init", `${reason === "poweroff" ? "poweroff requested" : `${reason} received`}, shutting down`)
+    yield* Scope.close(services, Exit.void)
+  })).pipe(
+    // Every log line also goes to the buffer the logs command reads.
+    Effect.provide(Logger.layer([bufferLogger(buffer)], { mergeWithExisting: true }))
+  )
+}
 
-const guardProcess = (log: InitOptions["log"]) => Effect.sync(() => {
+const guardProcess = Effect.sync(() => {
   // Bun exits on an unhandled error, and the kernel panics when PID 1 exits.
-  const report = (error: unknown) => Effect.runFork(log("init", `unhandled error: ${error}`))
+  const report = (error: unknown) => Effect.runFork(log("init", `unhandled error: ${error}`, "Error").pipe(
+    Effect.provide(Logger.layer([consoleLogger]))
+  ))
   process.on("uncaughtException", report)
   process.on("unhandledRejection", report)
 })
 
 export const runInit = (session: Effect.Effect<void, unknown>, options: Partial<InitOptions> = {}) => {
   const resolved: InitOptions = { ...defaultOptions, session, ...options }
-  return guardProcess(resolved.log).pipe(
+  return guardProcess.pipe(
     Effect.andThen(boot(resolved)),
-    Effect.catchCause(cause => resolved.log("init", `fatal: ${describe(cause)}`)),
+    Effect.catchCause(cause => log("init", `fatal: ${describe(cause)}`, "Error")),
     // PID 1 must not exit, even when poweroff fails.
-    Effect.andThen(idle)
+    Effect.andThen(idle),
+    Effect.provide(Logger.layer([consoleLogger]))
   )
 }

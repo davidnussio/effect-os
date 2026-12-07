@@ -3,7 +3,7 @@ import * as Command from "../command"
 import { cat, cd, ls, pwd } from "./files"
 import { mount, uname } from "./kernel"
 import { free, ps, uptime } from "./proc"
-import { services } from "./services"
+import { config, logs, services } from "./services"
 import { pid, poweroff, run } from "./system"
 
 const HelpEntry = Schema.Struct({ name: Schema.String, usage: Schema.String, description: Schema.String })
@@ -25,6 +25,6 @@ const help = Command.make({
 
 export const commands = Command.registry(
   ls, cd, cat, pwd,
-  ps, free, uptime, uname, mount, services,
+  ps, free, uptime, uname, mount, services, logs, config,
   pid, run, help, poweroff
 )

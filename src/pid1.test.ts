@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test"
-import { Context, Deferred, Effect, Layer, Option } from "effect"
+import { Context, Deferred, Effect, Layer, Logger, Option } from "effect"
 import { Linux, MountError, ProcessError } from "./linux"
 import { fakeLinux } from "./linux.fake"
+import { bufferLogger, log, LogBuffer } from "./logs"
 import { boot, initGraph, type InitOptions, type InitSignal, Power, type ShutdownReason, ShutdownRequest, Signals } from "./pid1"
 import { Procfs } from "./procfs"
 import { define, makeManager, ServiceGraph, ServiceManager } from "./services"
@@ -27,11 +28,19 @@ const fakeSignals = () => {
 
 type LinuxOverrides = Parameters<typeof fakeLinux>[0]
 
+const fastShutdown = "effectos.processes.termGraceSeconds=0.03 effectos.processes.killGraceSeconds=0.03 effectos.shell.respawnSeconds=0"
+
+/** Records each log line as "service: message". */
+const captureLogs = (events: Array<string>) => Logger.layer([bufferLogger(LogBuffer.of({
+  entries: Effect.succeed([]),
+  append: entry => { events.push(`${entry.service}: ${entry.message}`) }
+}))])
+
 const harness = (linux: LinuxOverrides = {}) => {
   const events: string[] = []
   const record = (event: string) => Effect.sync(() => { events.push(event) })
   const signals = fakeSignals()
-  const options = (session: Effect.Effect<void, unknown>, overrides: Partial<InitOptions> = {}): InitOptions => ({
+  const options = (session: Effect.Effect<void, unknown>, overrides: Partial<InitOptions> = {}, cmdline = fastShutdown): InitOptions => ({
     kernel: Layer.succeed(Linux, fakeLinux({
       stopChildren: force => record(force ? "SIGKILL all" : "SIGTERM all"),
       poweroff: record("poweroff"),
@@ -40,18 +49,15 @@ const harness = (linux: LinuxOverrides = {}) => {
     signals: signals.layer,
     procfs: Layer.succeed(Procfs, Procfs.of({ read: () => Effect.succeed(""), pids: Effect.succeed([]) })),
     session,
-    termGraceMillis: 30,
-    killGraceMillis: 30,
+    readConfig: Effect.succeed({ cmdline, file: "" }),
     pollMillis: 5,
-    respawnMillis: 0,
-    sweepMillis: 10_000,
     restartLimit: 2,
     restartDelayMillis: 1,
-    log: (service, message) => record(`${service}: ${message}`),
+    logCapacity: 100,
     ...overrides
   })
-  const run = (session: Effect.Effect<void, unknown>, overrides: Partial<InitOptions> = {}) =>
-    Effect.runPromise(boot(options(session, overrides)))
+  const run = (session: Effect.Effect<void, unknown>, overrides: Partial<InitOptions> = {}, cmdline = fastShutdown) =>
+    Effect.runPromise(boot(options(session, overrides, cmdline)).pipe(Effect.provide(captureLogs(events))))
   return { events, record, send: signals.send, options, run }
 }
 
@@ -74,6 +80,7 @@ test("shutdown releases the services in reverse start order and powers off last"
     "processes: stopping",
     "SIGTERM all",
     "procfs: stopping",
+    "config: stopping",
     "mount-dev: stopping",
     "mount-sys: stopping",
     "mount-proc: stopping",
@@ -109,7 +116,7 @@ test("processes that ignore SIGTERM receive SIGKILL after the grace period", asy
     stopChildren: force => Effect.sync(() => { if (force) killed = true })
   })
   await h.run(blockingSession(h, h.send("SIGTERM")))
-  const message = "processes: still running after 30 ms, sending SIGKILL"
+  const message = "processes: still running after 0.03 s, sending SIGKILL"
   expect(killed).toBe(true)
   expect(h.events.indexOf(message)).toBeGreaterThan(0)
   expect(h.events.indexOf(message)).toBeLessThan(h.events.indexOf("power: powering off"))
@@ -154,7 +161,7 @@ test("the shell throttles sessions that end immediately", async () => {
   let sessions = 0
   const started = Date.now()
   const session = Effect.suspend(() => ++sessions < 3 ? Effect.void : blockingSession(h, h.send("SIGTERM")))
-  await h.run(session, { respawnMillis: 40 })
+  await h.run(session, {}, "effectos.shell.respawnSeconds=0.04")
   expect(Date.now() - started).toBeGreaterThanOrEqual(75)
 })
 
@@ -191,14 +198,14 @@ test("a failed poweroff is reported", async () => {
 })
 
 /** Starts the init graph without waiting for shutdown and returns the service table. */
-const startInit = (options: InitOptions) => Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+const startInit = (options: InitOptions, events: Array<string>) => Effect.runPromise(Effect.scoped(Effect.gen(function* () {
   const manager = yield* makeManager(options)
   const shutdown = yield* Deferred.make<ShutdownReason>()
   const base = Context.make(ShutdownRequest, shutdown).pipe(Context.add(ServiceManager, manager.service))
   yield* manager.start(initGraph(options), base)
   yield* Effect.sleep(10)
   return yield* manager.service.list
-})))
+})).pipe(Effect.provide(captureLogs(events))))
 
 test("a failed mount blocks only the services that need it", async () => {
   const h = harness({
@@ -206,7 +213,7 @@ test("a failed mount blocks only the services that need it", async () => {
       ? Effect.fail(new MountError({ filesystem, target, errno: 2 }))
       : Effect.void
   })
-  const table = await startInit(h.options(blockingSession(h)))
+  const table = await startInit(h.options(blockingSession(h)), h.events)
   expect(Object.fromEntries(table.map(info => [info.name, info.status]))).toEqual({
     kernel: "running",
     signals: "running",
@@ -214,6 +221,7 @@ test("a failed mount blocks only the services that need it", async () => {
     "mount-proc": "running",
     "mount-sys": "failed",
     "mount-dev": "running",
+    config: "running",
     procfs: "running",
     processes: "running",
     shell: "running"
@@ -225,13 +233,13 @@ test("a failed mount blocks only the services that need it", async () => {
 
 test("without the kernel service, every service that needs it is blocked", async () => {
   const h = harness()
-  const table = await startInit(h.options(blockingSession(h), { kernel: Layer.effect(Linux, Effect.fail(new Error("dlopen failed"))) }))
+  const table = await startInit(h.options(blockingSession(h), { kernel: Layer.effect(Linux, Effect.fail(new Error("dlopen failed"))) }), h.events)
   const status = Object.fromEntries(table.map(info => [info.name, [info.status, info.error]]))
   expect(status["kernel"]).toEqual(["failed", "dlopen failed"])
   expect(status["signals"]).toEqual(["running", null])
   expect(status["power"]).toEqual(["blocked", "needs kernel"])
   expect(status["procfs"]).toEqual(["blocked", "needs mount-proc"])
-  expect(status["shell"]).toEqual(["blocked", "needs procfs, power, processes"])
+  expect(status["shell"]).toEqual(["blocked", "needs config, procfs, power, processes"])
   expect(h.events).not.toContain("shell started")
 })
 
@@ -248,15 +256,11 @@ test("a failing run restarts with backoff and gives up after the limit", async (
     }))
     .add(define({ name: "broken", description: "", dependencies: [], layer: Layer.empty, run: Effect.die(new Error("always")) }))
   const table = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
-    const manager = yield* makeManager({
-      restartLimit: 3,
-      restartDelayMillis: 1,
-      log: (service, message) => Effect.sync(() => { events.push(`${service}: ${message}`) })
-    })
+    const manager = yield* makeManager({ restartLimit: 3, restartDelayMillis: 1 })
     yield* manager.start(graph, Context.empty())
     yield* Effect.sleep(50)
     return yield* manager.service.list
-  })))
+  })).pipe(Effect.provide(captureLogs(events))))
   const flaky = table.find(info => info.name === "flaky")!
   expect([flaky.status, flaky.restarts, flaky.fiber?.startsWith("#")]).toEqual(["running", 2, true])
   const broken = table.find(info => info.name === "broken")!
@@ -282,4 +286,26 @@ test("the graph rejects duplicate names, unknown dependencies and unmet requirem
   })
   // @ts-expect-error nothing in this graph provides Linux
   graph.add(needsLinux)
+  const runNeedsLinux = define({ name: "e", description: "", dependencies: [], layer: Layer.empty, run: Effect.asVoid(Effect.gen(function* () {
+    yield* Linux
+  })) })
+  // @ts-expect-error the run effect needs Linux too
+  graph.add(runNeedsLinux)
+})
+
+test("the file's settings reach the services, and every log line reaches the buffer", async () => {
+  const h = harness({ childrenPending: Effect.succeed(true) })
+  let buffered: ReadonlyArray<string> = []
+  // The shell's session sees the LogBuffer that boot fills.
+  const session = blockingSession(h, Effect.gen(function* () {
+    yield* log("test", "from the session", "Warn")
+    const buffer = yield* Effect.serviceOption(LogBuffer)
+    if (Option.isSome(buffer)) buffered = (yield* buffer.value.entries).map(entry => `${entry.level} ${entry.service}: ${entry.message}`)
+    yield* h.send("SIGTERM")
+  }))
+  await Effect.runPromise(boot({ ...h.options(session), readConfig: Effect.succeed({ cmdline: "", file: "processes.termGraceSeconds = 0.02\nprocesses.killGraceSeconds = 0.01\n" }) }).pipe(
+    Effect.provide(Logger.layer([bufferLogger(LogBuffer.of({ entries: Effect.succeed([]), append: entry => { h.events.push(`${entry.service}: ${entry.message}`) } }))]))
+  ))
+  expect(h.events).toContain("processes: still running after 0.02 s, sending SIGKILL")
+  expect(buffered).toEqual(["Warn test: from the session"])
 })
