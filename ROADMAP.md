@@ -1,6 +1,6 @@
 # EffectOS roadmap
 
-The v0.2 development image boots the compiled Bun ELF directly at `/init` and mounts its three early filesystems from TypeScript. The next increment replaces the full Alpine rootfs with a minimal initramfs.
+The v0.2 development image boots the compiled Bun ELF directly at `/init` from a minimal initramfs and mounts its three early filesystems from TypeScript. The next increment adds process supervision and shutdown to PID 1.
 
 ## v0.1 — Verified boot and reproducible build
 
@@ -13,8 +13,8 @@ Run `./scripts/verify-build.sh` to repeat the build comparison and serial checks
 ## v0.2 — Boot Bun directly as Linux init
 
 - [x] **Move early mounts into an Effect service.** The first increment used a bootstrap that ran `exec /effect-init`. The init entry point supplies the Linux service through a Layer. Its ARM64 musl helper returns errno directly to the FFI call. The guest serial check verified proc, sysfs and devtmpfs in `/proc/mounts`. A second boot with a dangling `/sys` mountpoint reported `mount sysfs on /sys failed (errno 2)`.
-- [x] **Boot the compiled Bun ELF at `/init`.** The full Alpine rootfs is still present. Archive inspection confirmed an executable AArch64 ELF at `/init`. The serial smoke test resolved `/proc/1/exe` to `/init` and exercised the shell and mounts.
-- [ ] **Remove the Alpine minirootfs and BusyBox.** Assemble an initramfs from an empty tree containing `/init`, its pinned loader and shared libraries, mountpoints, an early `/dev/console` and required configuration. Encode device metadata in the archive so the build runs without host root privileges. Check the archive against that file list, including symlink targets. Boot it and verify the mounts and console with all external Linux commands removed.
+- [x] **Boot the compiled Bun ELF at `/init`.** This increment retained the full Alpine rootfs. Archive inspection confirmed an executable AArch64 ELF at `/init`. The serial smoke test resolved `/proc/1/exe` to `/init` and exercised the shell and mounts.
+- [x] **Remove the Alpine minirootfs and BusyBox.** The build packages the entries in [the rootfs manifest](scripts/initramfs.mtree) from an empty staging tree. Two unprivileged builds produced identical images. Archive inspection verified file types, modes, owners, both symlink targets and the early console device. The guest exercised the built-in shell over serial, reported console device `5:1` and mounted proc, sysfs and devtmpfs.
 - [ ] **Supervise PID 1 and test shutdown.** Give init ownership of signal subscriptions, shell lifetime and shutdown ordering. Define TERM and INT behavior and keep PID 1 alive through shell EOF and recoverable failures. Coordinate with Bun’s child-status handling before adding a nonblocking reaper for adopted children. Handle coalesced SIGCHLD notifications, interrupted waits and the no-children case.
 - [ ] **Verify the release image.** In a test guest, check that a Bun-managed child reports its expected exit status and an adopted child disappears from procfs after exit. Then boot the release image without test helpers, run the shell and mount checks, request graceful shutdown and confirm QEMU exits within the test deadline.
 

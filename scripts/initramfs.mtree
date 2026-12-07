@@ -1,0 +1,18 @@
+#mtree
+/set uid=0 gid=0 time=0
+./dev type=dir mode=0755
+./dev/console type=char mode=0600 device=native,5,1
+./etc type=dir mode=0755
+./etc/os-release type=file mode=0644
+./init type=file mode=0755
+./lib type=dir mode=0755
+./lib/ld-musl-aarch64.so.1 type=file mode=0755
+./lib/libc.musl-aarch64.so.1 type=link mode=0777 link=ld-musl-aarch64.so.1
+./lib/libeffectos.so type=file mode=0755
+./proc type=dir mode=0755
+./sys type=dir mode=0755
+./usr type=dir mode=0755
+./usr/lib type=dir mode=0755
+./usr/lib/libgcc_s.so.1 type=file mode=0644
+./usr/lib/libstdc++.so.6 type=link mode=0777 link=libstdc++.so.6.0.34
+./usr/lib/libstdc++.so.6.0.34 type=file mode=0755

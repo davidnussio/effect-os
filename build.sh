@@ -17,11 +17,6 @@ if [[ $(uname -sm) != 'Darwin arm64' || $(bun --revision) != "$bun_revision" ]];
   echo "Use native Apple Silicon macOS with Bun $bun_revision." >&2
   exit 1
 fi
-cpio="$(brew --prefix cpio)/bin/cpio"
-if [[ $("$cpio" --version | head -1) != 'cpio (GNU cpio) 2.15' ]]; then
-  echo 'Install GNU cpio 2.15 with Homebrew.' >&2
-  exit 1
-fi
 
 digest() { shasum -a 256 "$1" | cut -d ' ' -f 1; }
 
@@ -43,10 +38,10 @@ unzip -p "$cache/bun-linux-aarch64-musl-1.4.5.zip" bun-linux-aarch64-musl/bun > 
 chmod 755 "$runtime"
 
 root="$work/rootfs"
-mkdir "$root" "$work/project"
-tar -xpf "$cache/alpine-minirootfs-3.25.0-aarch64.tar.gz" -C "$root"
+mkdir -p "$root/etc" "$root/lib" "$root/usr/lib" "$work/project"
+tar -xpf "$cache/musl-1.2.6-r7.apk" -C "$root" lib/ld-musl-aarch64.so.1
 tar -xpf "$cache/libgcc-15.2.0-r9.apk" -C "$root" usr/lib/libgcc_s.so.1
-tar -xpf "$cache/libstdc++-15.2.0-r9.apk" -C "$root" usr/lib/libstdc++.so.6 usr/lib/libstdc++.so.6.0.34
+tar -xpf "$cache/libstdc++-15.2.0-r9.apk" -C "$root" usr/lib/libstdc++.so.6.0.34
 
 tar -xf "$cache/zig-aarch64-macos-0.15.2.tar.xz" -C "$work"
 ZIG_GLOBAL_CACHE_DIR="$cache/zig" "$work/zig-aarch64-macos-0.15.2/zig" cc \
@@ -61,14 +56,14 @@ cp -R src package.json bun.lock tsconfig.json "$work/project/"
     --compile-executable-path="$runtime" --outfile="$root/init"
 )
 
-chmod 755 "$root/init"
 printf '%s\n' 'NAME="EffectOS"' 'VERSION="0.2-dev"' > "$root/etc/os-release"
 
-# Normalize symlink times too. GNU cpio assigns synthetic inode and device numbers.
+# mtree supplies the guest modes, symlinks and console device. Passing through
+# ustar drops host inode and filesystem numbers before bsdtar writes newc.
 (
   cd "$root"
-  find . -exec touch -h -t 197001010000.00 {} +
-  find . -print0 | sort -z | "$cpio" --null -o -H newc --reproducible --ignore-dirnlink --owner=0:0
+  /usr/bin/tar --format=ustar -cf - "@$repo/scripts/initramfs.mtree" |
+    /usr/bin/tar --format=newc -cf - @-
 ) | bun -e '
   import { pipeline } from "node:stream/promises"
   import { createGzip } from "node:zlib"

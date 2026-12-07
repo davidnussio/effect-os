@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+repo=$PWD
 mkdir -p build
 second=$(mktemp -d "$PWD/build/.verify.XXXXXXXX")
 trap 'rm -rf "$second"' EXIT
@@ -15,7 +16,15 @@ echo 'Both clean builds produced identical kernel and initramfs bytes.'
 mkdir "$second/inspect"
 (
   cd "$second/inspect"
-  gzip -dc ../initramfs.cpio.gz | "$(brew --prefix cpio)/bin/cpio" -id init
+  # Compare guest metadata without creating device nodes on the host.
+  manifest() {
+    /usr/bin/tar --format=mtree --options='!all,type,mode,uid,gid,link,device,time' -cf - "@$1"
+  }
+  manifest "$repo/scripts/initramfs.mtree" > expected.mtree
+  manifest ../initramfs.cpio.gz > actual.mtree
+  diff -u expected.mtree actual.mtree
+  echo 'Archive matches the minimal rootfs manifest, including links and /dev/console.'
+  /usr/bin/tar -xf ../initramfs.cpio.gz ./init
   [[ -f init && -x init && ! -L init ]]
   description=$(file -b init)
   echo "Archived /init: $description"
@@ -30,7 +39,7 @@ mkdir "$second/overlay"
 ln -s /absent-sys-mountpoint "$second/overlay/sys"
 (
   cd "$second/overlay"
-  echo sys | "$(brew --prefix cpio)/bin/cpio" -o -H newc --owner=0:0
+  /usr/bin/tar --format=newc --uid 0 --gid 0 -cf - sys
 ) | gzip -n >> "$second/initramfs.cpio.gz"
 EFFECTOS_INITRD="$second/initramfs.cpio.gz" expect scripts/smoke.exp failed-mount
 echo 'Failed mount diagnostic verified. Serial transcript saved in build/mount-failure.log.'

@@ -46,6 +46,8 @@ proc shell_checks {} {
   command "cd /" $root
   command "ls /" $root "\ninit\r"
   command "cat /proc/mounts" $root "proc /proc proc " "sysfs /sys sysfs " "devtmpfs /dev devtmpfs "
+  command "cat /sys/class/tty/console/dev" $root "5:1\r"
+  command "cat /etc/os-release" $root {NAME="EffectOS"}
   command "exit" $root "Cannot terminate PID 1"
 }
 if {$failed_mount} {
