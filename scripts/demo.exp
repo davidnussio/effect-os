@@ -1,0 +1,151 @@
+#!/usr/bin/expect -f
+# An EffectOS demo to film: boots the guest, types each command at human
+# speed and shows a caption before each scene. Needs an image built with
+# ./build.sh.
+#
+#   ./scripts/demo.exp
+#
+# Environment variables:
+#   DEMO_STEP=1        wait for Enter before each scene, to talk over it
+#   DEMO_PAUSE=2       seconds to pause after each command's output
+#   DEMO_TYPING=0.06   average seconds between keystrokes
+#   DEMO_END=shell     hand over the prompt at the end instead of powering off
+cd [file join [file dirname [info script]] ..]
+
+proc setting {name fallback} {
+  if {[info exists ::env($name)] && $::env($name) ne ""} { return $::env($name) }
+  return $fallback
+}
+set step [setting DEMO_STEP 0]
+set pause [setting DEMO_PAUSE 2]
+set typing [setting DEMO_TYPING 0.06]
+set ending [setting DEMO_END poweroff]
+
+foreach file {build/vmlinuz-virt build/initramfs.cpio.gz} {
+  if {![file exists $file]} {
+    puts stderr "Missing $file: run ./build.sh first"
+    exit 1
+  }
+}
+
+# send -h: keystrokes at varying intervals, slower at the end of a word.
+set send_human [list $typing [expr {$typing * 3}] 1 0.02 [expr {$typing * 8}]]
+set timeout 30
+# Readline ends each prompt by moving the cursor (ESC[nG); wait for that too,
+# or the next caption would split the escape sequence.
+set prompt_pattern {\n[^\n]*effect:[^\r\n#]* # \x1b\[[0-9]+G}
+
+proc fail {message} {
+  send_user "\n$message\n"
+  catch {exec kill -TERM [exp_pid]}
+  exit 1
+}
+
+proc wait_prompt {} {
+  global prompt_pattern
+  expect {
+    -re $prompt_pattern {}
+    timeout { fail "The prompt did not return within 30 s." }
+    eof { fail "The guest exited." }
+  }
+}
+
+# Clears the prompt line, shows the caption and has the guest redraw the prompt.
+proc scene {title {note ""}} {
+  global step
+  send_user "\r\033\[2K\n\033\[1;36m▌ $title\033\[0m\n"
+  if {$note ne ""} { send_user "\033\[2;37m  $note\033\[0m\n" }
+  if {$step} {
+    send_user "\033\[2;37m  (press Enter to continue)\033\[0m"
+    expect_user -re "\[\r\n\]"
+    send_user "\r\033\[2K"
+  }
+  send "\r"
+  wait_prompt
+}
+
+proc type_line {line} {
+  global pause
+  sleep 0.4
+  send -h -- $line
+  sleep 0.3
+  send "\r"
+}
+
+proc run {line} {
+  global pause
+  type_line $line
+  wait_prompt
+  sleep $pause
+}
+
+spawn -noecho ./boot.sh
+send_user "\033\[2J\033\[H"
+expect {
+  -re {effect:/ # \x1b\[[0-9]+G} {}
+  timeout { fail "The guest did not start within 30 s." }
+  eof { fail "QEMU exited during boot." }
+}
+sleep $pause
+
+scene "Bun is the Linux init process" "No BusyBox, no Unix shell: the shell runs inside PID 1."
+run "pid"
+run "uname"
+run "ls /"
+
+scene "Commands return data, pipes transform it" "filter, sort, select and take know the schema of the data."
+run "ps | sort residentBytes desc | take 3 | select pid name residentBytes"
+run "ls /lib | filter size > 100kB | select name size"
+run "uname | json"
+run "ps | filter rss > 1MB"
+
+scene "The system is a graph of Effect services" "Each service has a status, dependencies and a place in the shutdown order."
+run "services | select name status dependencies"
+run "ip | select name up ipv4"
+run "logs | select service message"
+
+scene "Linux processes are scoped resources" "exec turns a program's output into typed lines."
+run "exec helper print 3 | select source line"
+run "exec helper count | take 3 | select line | text"
+type_line "exec helper count"
+sleep 2
+send "\003"
+wait_prompt
+sleep $pause
+run "ps | filter name = helper | json"
+
+scene "Background jobs are fibers, not shell processes"
+run "exec helper count | take 1000000 &"
+run "ps | filter name = helper | select pid ppid name"
+run "fibers"
+run "kill %1"
+run "jobs"
+run "ps | filter name = helper | json"
+
+scene "Schedules instead of cron" "A command on an Effect Schedule: an interval or a cron expression."
+run {schedule tick 2s "uptime | text"}
+sleep 4
+run "schedules | select name runs lastStatus nextRun"
+run "unschedule tick"
+
+scene "Every command is traced" "Each line is a trace; its command, pipeline stages and output are spans."
+run "cat /nope"
+run "traces | filter status = failed | select name error"
+run "traces | sort duration desc | take 4 | select name duration"
+run "metrics | sort runs desc | take 5"
+
+if {$ending eq "shell"} {
+  scene "Your turn" "Try help, or follow docs/TOUR.md. Ctrl+A, then X quits QEMU."
+  interact
+  exit 0
+}
+
+scene "Shutdown: services stop in reverse order"
+type_line "poweroff"
+set timeout 30
+expect {
+  eof {}
+  timeout { fail "The guest did not power off within 30 s." }
+}
+sleep 1
+send_user "\n"
