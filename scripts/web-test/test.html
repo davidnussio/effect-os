@@ -1,0 +1,57 @@
+<!doctype html>
+<!-- The page that webtest.ts drives: QEMU with the machine of the demo, a
+     kernel command line and initramfs taken from the query string, and the
+     serial output collected in __log. -->
+<meta charset="utf-8">
+<title>EffectOS web test</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css">
+<div id="terminal"></div>
+<script>
+  const q = new URLSearchParams(location.search)
+  const image = new URL("./image/", document.baseURI).href
+  globalThis.__log = ""
+  globalThis.__errors = []
+  addEventListener("error", e => __errors.push(String(e.message ?? e)))
+  addEventListener("unhandledrejection", e => __errors.push(String(e.reason)))
+  globalThis.Module = {
+    arguments: [
+      "-M", "virt", "-cpu", q.get("cpu") ?? "cortex-a53", "-accel", "tcg,tb-size=500",
+      "-smp", q.get("smp") ?? "1", "-m", "512M", "-nic", "none", "-nographic", "-no-reboot",
+      "-kernel", "/pack/vmlinuz-virt", "-initrd", q.get("initrdUrl") ? "/test.cpio.gz" : "/pack/initramfs.cpio.gz",
+      "-append", q.get("append") ?? "console=ttyAMA0 rdinit=/init"
+    ],
+    preRun: [m => {
+      if (q.get("initrdUrl")) (m ?? Module).FS.createPreloadedFile("/", "test.cpio.gz", new URL(q.get("initrdUrl"), document.baseURI).href, true, false)
+    }],
+    locateFile: path => image + path,
+    mainScriptUrlOrBlob: image + "out.js",
+    printErr: text => { __errors.push(String(text)) },
+    print: text => { __log += `[stdout] ${text}\n` }
+  }
+  document.write(`<script src="${image}load.js"><\/script>`)
+</script>
+<script type="module">
+  import "https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.js"
+  import "https://cdn.jsdelivr.net/npm/xterm-pty@0.10.1/index.js"
+  const image = new URL("./image/", document.baseURI).href
+  const { default: init } = await import(image + "out.js")
+  const xterm = new Terminal({ cols: 160, rows: 40 })
+  xterm.open(document.getElementById("terminal"))
+  const decoder = new TextDecoder()
+  const write = xterm.write.bind(xterm)
+  xterm.write = (data, cb) => {
+    __log += typeof data === "string" ? data : decoder.decode(data, { stream: true })
+    return write(data, cb)
+  }
+  const { master, slave } = openpty()
+  xterm.loadAddon(master)
+  Module.pty = slave
+  globalThis.__type = text => xterm.paste(text)
+  await init(Module)
+  const poll = Module.TTY.stream_ops.poll
+  Module.TTY.stream_ops.poll = function (stream, timeout) {
+    if (!Module.pty.readable) return (Module.pty.readable ? 1 : 0) | (Module.pty.writable ? 4 : 0)
+    return poll.call(stream, timeout)
+  }
+  globalThis.__started = true
+</script>
