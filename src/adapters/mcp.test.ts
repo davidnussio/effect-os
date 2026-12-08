@@ -12,7 +12,8 @@ const describe = (tool: ReturnType<typeof tools>[number]) => ({
 
 test("by default the adapter exposes only read-only commands", () => {
   expect(tools(commands).map(tool => tool.name)).toEqual([
-    "ls", "cd", "cat", "pwd", "ps", "fibers", "free", "uptime", "uname", "ip", "services", "logs", "config", "pid", "jobs", "fg", "help"
+    "ls", "cd", "cat", "pwd", "ps", "fibers", "free", "uptime", "uname", "ip", "services", "logs", "traces", "metrics", "config",
+    "pid", "jobs", "fg", "schedules", "help"
   ])
 })
 
@@ -23,11 +24,15 @@ test("privileged commands need their capability in the allowlist", () => {
     { name: "run", readOnly: false, destructive: true },
     { name: "exec", readOnly: false, destructive: true },
     { name: "kill", readOnly: false, destructive: true },
+    // A scheduled command runs later with every capability.
+    { name: "schedule", readOnly: false, destructive: true },
+    { name: "unschedule", readOnly: false, destructive: true },
     { name: "poweroff", readOnly: false, destructive: true }
   ])
   // mount also lists, but it needs "mount" because it can mount too.
   expect(tools(commands, { allow: ["read-system", "power"] }).map(tool => tool.name)).toContain("poweroff")
   expect(tools(commands, { allow: ["read-system"] }).map(tool => tool.name)).not.toContain("mount")
+  expect(tools(commands, { allow: ["read-system", "spawn-processes", "power"] }).map(tool => tool.name)).not.toContain("schedule")
 })
 
 test("tool parameters come from the input schemas", () => {

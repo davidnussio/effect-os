@@ -54,7 +54,7 @@ export const cd = Command.make({
   error: FileSystemError,
   arguments: { positional: ["path"] },
   capabilities: ["read-files"],
-  execute: Effect.fn("cd")(function* ({ path = "/" }) {
+  execute: Effect.fnUntraced(function* ({ path = "/" }) {
     const target = yield* resolvePath(path)
     const stats = yield* attempt(target, () => stat(target))
     if (!stats.isDirectory()) {
@@ -88,7 +88,7 @@ export const cat = Command.make({
   error: FileSystemError,
   arguments: { positional: ["path"] },
   capabilities: ["read-files"],
-  execute: Effect.fn("cat")(function* ({ path }) {
+  execute: Effect.fnUntraced(function* ({ path }) {
     const file = yield* resolvePath(path)
     return yield* attempt(file, () => readFile(file, "utf8"))
   })

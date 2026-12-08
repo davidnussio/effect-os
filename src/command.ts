@@ -1,4 +1,5 @@
 import { Effect, Option, Schema, Stream } from "effect"
+import { traceCommand, traceCommandStream } from "./traces"
 
 /**
  * How a text adapter such as the shell maps positional arguments to input
@@ -23,6 +24,10 @@ export type Capability =
   | "power"
 
 export const readOnlyCapabilities: ReadonlyArray<Capability> = ["read-files", "read-system"]
+
+export const allCapabilities: ReadonlyArray<Capability> = [
+  "read-files", "read-system", "spawn-processes", "control-processes", "mount", "power"
+]
 
 /**
  * A schema that decodes and encodes without services. Adapters can then
@@ -206,18 +211,19 @@ export const registry = <const Commands extends ReadonlyArray<AnyCommand>>(
     if (command === undefined || !isStreaming(command)) throw new Error(`Not a streaming command: ${name}`)
     return command
   }
+  // The registry traces every run, whichever adapter asked for it.
   return {
     commands,
     lookup,
     // A generic C erases the per-command types. Each function below restores
     // the types its signature derives from the command's literal name.
-    run: (name, input) => Effect.suspend(() => byName.get(name)!.execute(input)) as never,
-    invoke: (name, input) => Option.map(lookup(name), command => command.invoke(input)) as never,
-    stream: (name, input) => Stream.suspend(() => streaming(name).stream(input)) as never,
-    invokeStream: (name, input) => Option.map(lookup(name), command =>
+    run: (name, input) => traceCommand(name, Effect.suspend(() => byName.get(name)!.execute(input))) as never,
+    invoke: (name, input) => Option.map(lookup(name), command => traceCommand(name, command.invoke(input))) as never,
+    stream: (name, input) => traceCommandStream(name, Stream.suspend(() => streaming(name).stream(input))) as never,
+    invokeStream: (name, input) => Option.map(lookup(name), command => traceCommandStream(name,
       isStreaming(command)
         ? command.invokeStream(input)
         : Stream.unwrap(Effect.map(command.invoke(input), result => Stream.fromIterable(Array.isArray(result) ? result : [result])))
-    ) as never
+    )) as never
   }
 }

@@ -117,8 +117,9 @@ test("help lists every command with its synopsis", async () => {
   const entries = await inSession(commands.run("help", {}))
   expect(entries.map(entry => entry.usage)).toEqual([
     "ls <path>", "cd <path>", "cat <path>", "pwd",
-    "ps", "fibers", "free", "uptime", "uname", "mount <type> <target>", "ip", "services", "logs", "config",
-    "pid", "run <argv...>", "exec <argv...>", "jobs", "fg <job>", "kill <target> <signal>", "help", "poweroff"
+    "ps", "fibers", "free", "uptime", "uname", "mount <type> <target>", "ip", "services", "logs", "traces", "metrics", "config",
+    "pid", "run <argv...>", "exec <argv...>", "jobs", "fg <job>", "kill <target> <signal>",
+    "schedules", "schedule <name> <when> <command...>", "unschedule <name>", "help", "poweroff"
   ])
 })
 

@@ -5,8 +5,10 @@ import { FiberRegistry, makeFiberRegistry } from "./fibers"
 import { bufferLogger, consoleLogger, log, LogBuffer, makeLogBuffer } from "./logs"
 import { networkLayer } from "./network"
 import { Procfs } from "./procfs"
+import { Scheduler } from "./schedules"
 import { define, makeManager, ServiceGraph, ServiceManager } from "./services"
 import { type ConfigSources, loadSettings, Settings } from "./settings"
+import { makeTraceBuffer, TraceBuffer } from "./traces"
 
 export type ShutdownSignal = "SIGTERM" | "SIGINT"
 export type InitSignal = ShutdownSignal | "SIGCHLD"
@@ -54,6 +56,8 @@ export interface InitOptions {
   readonly sysfs: string
   /** One shell session. The shell service starts a new one when it ends. */
   readonly session: Effect.Effect<void, unknown>
+  /** Runs a command line for the scheduler, as a shell session would, and returns its output. */
+  readonly runCommand: (line: string) => Effect.Effect<string, unknown>
   /** Reads the kernel command line and /etc/effectos.conf for the config service. */
   readonly readConfig: Effect.Effect<ConfigSources>
   /** Interval between checks for remaining children during shutdown. */
@@ -62,6 +66,8 @@ export interface InitOptions {
   readonly restartDelayMillis: number
   /** Entries kept for the logs command. */
   readonly logCapacity: number
+  /** Finished spans kept for the traces command. */
+  readonly traceCapacity: number
 }
 
 const readOptional = (path: string) =>
@@ -76,8 +82,9 @@ export const defaultOptions = {
   pollMillis: 50,
   restartLimit: 5,
   restartDelayMillis: 100,
-  logCapacity: 1000
-} satisfies Omit<InitOptions, "session">
+  logCapacity: 1000,
+  traceCapacity: 500
+} satisfies Omit<InitOptions, "session" | "runCommand">
 
 const describe = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause)
@@ -123,9 +130,11 @@ const stopProcesses = (options: InitOptions) => Effect.gen(function* () {
 
 /**
  * The services of PID 1, in start order. Shutdown releases them in reverse:
- * the shell closes, every process stops, and releasing `power` powers off.
+ * the shell closes, schedules stop, every process stops, and releasing
+ * `power` powers off. The shell does not depend on the scheduler, so it
+ * starts even if the scheduler fails.
  */
-export const initGraph = (options: InitOptions) => ServiceGraph.make<ShutdownRequest | ServiceManager | LogBuffer | FiberRegistry>()
+export const initGraph = (options: InitOptions) => ServiceGraph.make<ShutdownRequest | ServiceManager | LogBuffer | FiberRegistry | TraceBuffer>()
   .add(define({ name: "kernel", description: "Native Linux calls through FFI", dependencies: [], layer: options.kernel }))
   .add(define({ name: "signals", description: "Signal subscriptions of PID 1", dependencies: [], layer: options.signals }))
   .add(define({
@@ -187,6 +196,15 @@ export const initGraph = (options: InitOptions) => ServiceGraph.make<ShutdownReq
     })
   }))
   .add(define({
+    name: "scheduler",
+    description: "Recurring commands from schedule.* settings and the schedule command",
+    dependencies: ["config", "procfs", "processes"],
+    layer: Layer.unwrap(Effect.gen(function* () {
+      const { schedule } = (yield* Settings).values
+      return Scheduler.layer(options.runCommand, schedule)
+    }))
+  }))
+  .add(define({
     name: "shell",
     description: "Serial console shell, restarted when a session ends",
     dependencies: ["config", "procfs", "power", "processes"],
@@ -211,6 +229,7 @@ const idle = Effect.forever(Effect.sleep("1 hour"))
  */
 export const boot = (options: InitOptions) => {
   const buffer = makeLogBuffer(options.logCapacity)
+  const tracing = makeTraceBuffer(options.traceCapacity)
   return Effect.scoped(Effect.gen(function* () {
     yield* Effect.forkScoped(idle)
     const shutdown = yield* Deferred.make<ShutdownReason>()
@@ -220,7 +239,8 @@ export const boot = (options: InitOptions) => {
     const base = Context.make(ShutdownRequest, shutdown).pipe(
       Context.add(ServiceManager, manager.service),
       Context.add(LogBuffer, buffer),
-      Context.add(FiberRegistry, fibers)
+      Context.add(FiberRegistry, fibers),
+      Context.add(TraceBuffer, tracing.buffer)
     )
     yield* manager.start(initGraph(options), base).pipe(Effect.provideService(Scope.Scope, services))
 
@@ -228,6 +248,8 @@ export const boot = (options: InitOptions) => {
     yield* log("init", `${reason === "poweroff" ? "poweroff requested" : `${reason} received`}, shutting down`)
     yield* Scope.close(services, Exit.void)
   })).pipe(
+    // Every span of every service, session and job goes to the traces buffer.
+    Effect.withTracer(tracing.tracer),
     // Every log line also goes to the buffer the logs command reads.
     Effect.provide(Logger.layer([bufferLogger(buffer)], { mergeWithExisting: true }))
   )
@@ -242,8 +264,12 @@ const guardProcess = Effect.sync(() => {
   process.on("unhandledRejection", report)
 })
 
-export const runInit = (session: Effect.Effect<void, unknown>, options: Partial<InitOptions> = {}) => {
-  const resolved: InitOptions = { ...defaultOptions, session, ...options }
+export const runInit = (
+  session: Effect.Effect<void, unknown>,
+  runCommand: InitOptions["runCommand"],
+  options: Partial<InitOptions> = {}
+) => {
+  const resolved: InitOptions = { ...defaultOptions, session, runCommand, ...options }
   return guardProcess.pipe(
     Effect.andThen(boot(resolved)),
     Effect.catchCause(cause => log("init", `fatal: ${describe(cause)}`, "Error")),

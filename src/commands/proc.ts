@@ -66,7 +66,7 @@ export const free = Command.make({
   output: MemoryUsage,
   error: ProcfsFailure,
   capabilities: ["read-system"],
-  execute: Effect.fn("free")(function* () {
+  execute: Effect.fnUntraced(function* () {
     const procfs = yield* Procfs
     const meminfo = parseKeyValues(yield* procfs.read("meminfo"))
     const get = (key: string) => field("meminfo", meminfo, key)
@@ -100,7 +100,7 @@ export const uptime = Command.make({
   output: Uptime,
   error: ProcfsFailure,
   capabilities: ["read-system"],
-  execute: Effect.fn("uptime")(function* () {
+  execute: Effect.fnUntraced(function* () {
     const procfs = yield* Procfs
     const uptimeSeconds = yield* Effect.flatMap(procfs.read("uptime"), text => parseUptime("uptime", text))
     const load = yield* Effect.flatMap(procfs.read("loadavg"), text => parseLoadavg("loadavg", text))

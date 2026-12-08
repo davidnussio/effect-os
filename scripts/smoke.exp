@@ -1,7 +1,9 @@
 #!/usr/bin/expect -f
 # Drive the same serial console as the interactive launcher.
-#   smoke.exp               release image: the milestone commands, EOF, poweroff
-#   smoke.exp supervision   test image: child status, reaping, SIGINT, SIGKILL
+#   smoke.exp               release image: the milestone commands, jobs,
+#                           schedules, traces, EOF, poweroff
+#   smoke.exp supervision   test image: child status, reaping, cleanup of jobs
+#                           and schedules, SIGINT, SIGKILL
 #   smoke.exp failed-mount  test image: mount error, shell, SIGTERM
 cd [file join [file dirname [info script]] ..]
 set mode [expr {$argv eq "" ? "release" : $argv}]
@@ -118,6 +120,21 @@ proc release_checks {} {
   need_match {\[1\] (#[0-9]+)\r}
   need $root
   command "fg" $root "\ndev\r" "\netc\r"
+  # A schedule runs a command line on an Effect Schedule until unschedule.
+  command {schedule tick 1s "uptime | text"} $root "name: tick\r" "when: 1s\r" "command: uptime | text\r"
+  sleep 2.5
+  send -- "schedules | select name runs lastStatus | text\r"
+  set runs [need_match {\ntick\t([0-9]+)\tok\r}]
+  need $root
+  if {$runs < 2} { fail "tick ran $runs times in 2.5 s" }
+  command "fibers | filter owner = schedule | select name | text" $root "\nschedule tick\r"
+  command "unschedule tick" $root
+  command "schedules | json" $root "\n\[\]\r"
+  # Every line is a trace with spans for its command and stages, and the
+  # registry counts each command's runs and failures.
+  command {traces | filter name = "schedule tick" | select status | take 1 | text} $root "\nok\r"
+  command {traces | filter name = "take 2" | select name status | take 1 | text} $root "\ntake 2\tok\r"
+  command "metrics | filter command = cd | select command runs failures | text" $root "\ncd\t3\t1\r"
   command "services | select name status | text" $root "\nkernel\trunning\r" "\nmount-sys\trunning\r" "\nnetwork\trunning\r" "\nshell\trunning\r"
   command "ip | select name up ipv4 | text" $root "\neth0\ttrue\t10.0.2.15/24\r" "\nlo\ttrue\t127.0.0.1/8\r"
   command "logs | filter service = network | select message | text" $root "\neth0 up with 10.0.2.15/24 via 10.0.2.2\r"
@@ -146,6 +163,7 @@ proc release_checks {} {
   need "EffectOS init: poweroff requested, shutting down"
   # Services stop in reverse start order; power is the last to stop before kernel.
   need "EffectOS shell: stopping"
+  need "EffectOS scheduler: stopping"
   need "EffectOS processes: stopping"
   need "EffectOS network: stopping"
   need "EffectOS network: eth0 down"
@@ -192,6 +210,13 @@ proc supervision_checks {} {
   command "jobs | select job status | text" $root "\n1\tinterrupted\r"
   command "fibers | filter owner = job | json" $root "\n\[\]\r"
   command "ps | filter name = helper | json" $root "\n\[\]\r"
+  # Cancelling a schedule interrupts its run in progress and stops its program.
+  command {schedule counter 1s "exec /test/helper count | take 1000000"} $root "name: counter\r"
+  sleep 1.5
+  command "ps | filter name = helper | select name | text" $root "\nhelper\r"
+  command "unschedule counter" $root
+  command "ps | filter name = helper | json" $root "\n\[\]\r"
+  command "fibers | filter owner = schedule | json" $root "\n\[\]\r"
   # kill signals a process; init reaps it after its parent has exited.
   send -- "run /test/helper orphan 60\r"
   set sleeper [need_match {\norphan ([0-9]+)\r}]

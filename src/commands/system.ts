@@ -32,7 +32,7 @@ export const run = Command.make({
   error: SpawnError,
   arguments: { rest: "argv" },
   capabilities: ["spawn-processes"],
-  execute: Effect.fn("run")(function* ({ argv }) {
+  execute: Effect.fnUntraced(function* ({ argv }) {
     const manager = yield* ProcessManager
     const cwd = yield* currentDirectory
     // Interrupting the command closes the scope, which stops the process.
@@ -111,7 +111,7 @@ export const fg = Command.make({
   output: Schema.String,
   error: JobError,
   arguments: { positional: ["job"] },
-  execute: Effect.fn("fg")(function* ({ job }) {
+  execute: Effect.fnUntraced(function* ({ job }) {
     const jobs = yield* Jobs
     return yield* jobs.wait(job === undefined ? undefined : yield* jobNumber(job))
   })
@@ -125,7 +125,7 @@ export const kill = Command.make({
   error: Schema.Union([KillError, FiberError, JobError, ServiceUnavailableError]),
   arguments: { positional: ["target", "signal"] },
   capabilities: ["control-processes"],
-  execute: Effect.fn("kill")(function* ({ target, signal }) {
+  execute: Effect.fnUntraced(function* ({ target, signal }) {
     if (target.startsWith("%")) {
       if (signal !== undefined) {
         return yield* new KillError({ target, message: "jobs are interrupted, not signalled; leave out the signal" })

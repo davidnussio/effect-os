@@ -5,7 +5,8 @@ import { log } from "./logs"
  * Settings of PID 1, read with Effect Config. Values come from
  * `/etc/effectos.conf` (`processes.termGraceSeconds = 5`) and from the
  * kernel command line (`effectos.processes.termGraceSeconds=5`); the command
- * line wins. Units are part of the names, because the command line cannot
+ * line wins. `#` starts a comment in the file, so a scheduled command
+ * cannot contain one. Units are part of the names, because the command line cannot
  * hold values with spaces such as "5 seconds".
  */
 
@@ -32,14 +33,17 @@ export const SettingsConfig = Config.all({
     address: Config.String("address").pipe(Config.withDefault("")),
     /** IPv4 default gateway; empty for none. */
     gateway: Config.String("gateway").pipe(Config.withDefault(""))
-  }).pipe(Config.nested("network"))
+  }).pipe(Config.nested("network")),
+  /** Recurring commands, `schedule.<name> = <when> <command>`; see schedules.ts. */
+  schedule: Config.Record(Schema.String, Schema.String, "schedule").pipe(Config.withDefault({}))
 })
 export type SettingsValues = Config.Success<typeof SettingsConfig>
 
 export const defaultSettings: SettingsValues = {
   processes: { termGraceSeconds: 3, killGraceSeconds: 1, sweepSeconds: 10 },
   shell: { respawnSeconds: 1 },
-  network: { interface: "eth0", address: "", gateway: "" }
+  network: { interface: "eth0", address: "", gateway: "" },
+  schedule: {}
 }
 
 export const SettingSource = Schema.Literals(["default", "file", "cmdline"])
@@ -117,7 +121,7 @@ export const loadSettings = (sources: ConfigSources) => Effect.gen(function* () 
   )
   const known = new Set<string>(flatten(defaultSettings).map(([key]) => key))
   for (const key of merged.keys()) {
-    if (!known.has(key)) yield* log("config", `unknown setting ${key}`, "Warn")
+    if (!known.has(key) && !key.startsWith("schedule.")) yield* log("config", `unknown setting ${key}`, "Warn")
   }
   const table = flatten(values).map(([key, value]): Setting => ({
     key,

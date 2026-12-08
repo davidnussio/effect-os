@@ -42,6 +42,17 @@ test("the command line overrides the file, which overrides the defaults", async 
   expect(warnings).toEqual([])
 })
 
+test("schedule.* lines declare recurring commands, which the config table lists", async () => {
+  const { settings, warnings } = await load("", `schedule.heartbeat = 1m uptime | text\nschedule.nightly = "0 3 * * *" ls /\n`)
+  expect(settings.values.schedule).toEqual({ heartbeat: "1m uptime | text", nightly: `"0 3 * * *" ls /` })
+  expect(settings.table.filter(setting => setting.key.startsWith("schedule."))).toEqual([
+    { key: "schedule.heartbeat", value: "1m uptime | text", source: "file" },
+    { key: "schedule.nightly", value: `"0 3 * * *" ls /`, source: "file" }
+  ])
+  expect(warnings).toEqual([])
+  expect((await load("")).settings.values.schedule).toEqual({})
+})
+
 test("an invalid value falls back to the defaults and is reported", async () => {
   const { settings, warnings } = await load("effectos.shell.respawnSeconds=soon effectos.shell.colour=blue")
   expect(settings.values.shell.respawnSeconds).toBe(1)

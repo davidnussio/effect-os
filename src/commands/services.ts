@@ -4,6 +4,7 @@ import { FiberInfo, FiberRegistry } from "../fibers"
 import { LogBuffer, LogEntry } from "../logs"
 import { ServiceInfo, ServiceManager } from "../services"
 import { Setting, Settings } from "../settings"
+import { CommandMetrics, commandMetrics, SpanRecord, TraceBuffer } from "../traces"
 import { ServiceUnavailableError } from "./kernel"
 
 export const services = Command.make({
@@ -56,7 +57,7 @@ export const config = Command.make({
 
 export const fibers = Command.make({
   name: "fibers",
-  description: "List the named fibers of PID 1: service runs and jobs",
+  description: "List the named fibers of PID 1: service runs, schedules and jobs",
   input: Command.NoInput,
   output: Schema.Array(FiberInfo),
   error: ServiceUnavailableError,
@@ -68,4 +69,30 @@ export const fibers = Command.make({
     }
     return yield* registry.value.list
   })
+})
+
+export const traces = Command.stream({
+  name: "traces",
+  description: "Show recent trace spans of PID 1: shell lines, commands and pipeline stages, oldest first",
+  input: Command.NoInput,
+  element: SpanRecord,
+  error: ServiceUnavailableError,
+  capabilities: ["read-system"],
+  stream: () => Stream.unwrap(Effect.gen(function* () {
+    const buffer = yield* Effect.serviceOption(TraceBuffer)
+    if (Option.isNone(buffer)) {
+      return yield* new ServiceUnavailableError({ service: "TraceBuffer", message: "traces are kept only by PID 1" })
+    }
+    return Stream.fromIterable(yield* buffer.value.spans)
+  }))
+})
+
+export const metrics = Command.make({
+  name: "metrics",
+  description: "Show how often each command ran, how often it failed and how long it took",
+  input: Command.NoInput,
+  output: Schema.Array(CommandMetrics),
+  error: Schema.Never,
+  capabilities: ["read-system"],
+  execute: () => commandMetrics
 })

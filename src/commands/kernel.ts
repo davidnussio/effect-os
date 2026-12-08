@@ -47,7 +47,7 @@ export const mount = Command.make({
   error: Schema.Union([FileSystemError, MountError, ServiceUnavailableError]),
   arguments: { positional: ["type", "target"] },
   capabilities: ["read-system", "mount"],
-  execute: Effect.fn("mount")(function* ({ type, target }) {
+  execute: Effect.fnUntraced(function* ({ type, target }) {
     if (type !== undefined && target !== undefined) {
       const service = yield* linux
       yield* service.mount(type, yield* resolvePath(target))

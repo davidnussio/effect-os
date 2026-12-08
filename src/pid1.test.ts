@@ -9,6 +9,8 @@ import { fakeLinux } from "./linux.fake"
 import { bufferLogger, log, LogBuffer } from "./logs"
 import { boot, initGraph, type InitOptions, type InitSignal, Power, type ShutdownReason, ShutdownRequest, Signals } from "./pid1"
 import { Procfs } from "./procfs"
+import { Scheduler } from "./schedules"
+import { TraceBuffer } from "./traces"
 import { define, makeManager, ServiceGraph, ServiceManager } from "./services"
 
 const fakeSignals = () => {
@@ -73,6 +75,8 @@ const harness = (linux: LinuxOverrides = {}) => {
     restartLimit: 2,
     restartDelayMillis: 1,
     logCapacity: 100,
+    traceCapacity: 100,
+    runCommand: line => Effect.succeed(`ran ${line}\n`),
     ...overrides
   })
   const run = (session: Effect.Effect<void, unknown>, overrides: Partial<InitOptions> = {}, cmdline = fastShutdown) =>
@@ -97,6 +101,7 @@ test("shutdown releases the services in reverse start order and powers off last"
     "init: SIGTERM received, shutting down",
     "shell: stopping",
     "shell closed",
+    "scheduler: stopping",
     "processes: stopping",
     "SIGTERM all",
     "procfs: stopping",
@@ -247,6 +252,7 @@ test("a failed mount blocks only the services that need it", async () => {
     network: "blocked",
     procfs: "running",
     processes: "running",
+    scheduler: "running",
     shell: "running"
   })
   expect(table.find(info => info.name === "mount-sys")!.error).toBe("mount sysfs on /sys failed (errno 2)")
@@ -365,4 +371,27 @@ test("a job's fiber can be interrupted and leaves the registry when it ends", as
   expect(result.before).toEqual([result.id])
   expect(result.after).toEqual([])
   expect(result.missing.message).toBe(`no fiber ${result.id}`)
+})
+
+test("schedules declared in the file run through init's command runner and are traced", async () => {
+  const h = harness()
+  let schedules: ReadonlyArray<{ name: string; runs: number; output: string }> = []
+  let spans: ReadonlyArray<string> = []
+  const session = blockingSession(h, Effect.gen(function* () {
+    const scheduler = yield* Effect.serviceOption(Scheduler)
+    const traces = yield* Effect.serviceOption(TraceBuffer)
+    if (Option.isNone(scheduler) || Option.isNone(traces)) return yield* h.send("SIGTERM")
+    while ((yield* scheduler.value.list).every(info => info.runs < 2)) yield* Effect.sleep(5)
+    schedules = yield* scheduler.value.list
+    spans = (yield* traces.value.spans).map(span => span.name)
+    yield* h.send("SIGTERM")
+  }))
+  const file = "schedule.tick = 20ms uptime | text\n"
+  await Effect.runPromise(boot({ ...h.options(session), readConfig: Effect.succeed({ cmdline: fastShutdown, file }) }).pipe(
+    Effect.provide(captureLogs(h.events))
+  ))
+  expect(schedules).toMatchObject([{ name: "tick", source: "config", output: "ran uptime | text\n" }])
+  expect(spans).toContain("schedule tick")
+  expect(h.events).not.toContain("config: unknown setting schedule.tick")
+  expect(h.events.indexOf("scheduler: stopping")).toBeLessThan(h.events.indexOf("processes: stopping"))
 })

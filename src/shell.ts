@@ -90,8 +90,15 @@ export const toInput = (command: AnyCommand, words: ReadonlyArray<string>) => Ef
   return fields
 })
 
-/** Parses one line, runs the command or pipeline through the registry and renders its result. */
-export const execute = <C extends AnyCommand>(registry: Registry<C>, line: string) => Effect.gen(function* () {
+/**
+ * Parses one line, runs the command or pipeline through the registry and
+ * renders its result. The line is the root span of its trace: the command
+ * and each stage are spans under it.
+ */
+export const execute = <C extends AnyCommand>(registry: Registry<C>, line: string) =>
+  line.trim() === "" ? Effect.succeed("") : executeLine(registry, line).pipe(Effect.withSpan(line.trim()))
+
+const executeLine = <C extends AnyCommand>(registry: Registry<C>, line: string) => Effect.gen(function* () {
   const [[name, ...args] = [], ...stages] = yield* words(line)
   if (!name) {
     if (stages.length > 0) return yield* new InputError({ command: "", message: "A pipeline must start with a command" })
@@ -117,10 +124,11 @@ export const execute = <C extends AnyCommand>(registry: Registry<C>, line: strin
   // A lone json stage keeps the command's own output shape, such as a single record.
   if (planned.renderOnly && planned.format === "json") return yield* renderJson(command.value.output, yield* run)
   const source = Option.getOrThrow(registry.invokeStream(name, input)).pipe(Stream.filter(Predicate.isObject))
-  const rows = yield* Stream.runCollect(apply(planned, source)).pipe(
+  const root = Option.getOrUndefined(yield* Effect.option(Effect.currentSpan))
+  const rows = yield* Stream.runCollect(apply(planned, source, root)).pipe(
     Effect.catchIf(Schema.isSchemaError, invalidInput(command.value))
   )
-  return yield* renderRows(planned.format, planned.element, rows)
+  return yield* renderRows(planned.format, planned.element, rows).pipe(Effect.withSpan(planned.format))
 })
 
 const errorText = (error: unknown) =>
@@ -227,6 +235,10 @@ const session = (open: () => NodeJS.ReadableStream) => Effect.scoped(Effect.gen(
 /** Runs one shell session until the input ends. Each session has its own cwd and jobs. */
 export const shell = (open: () => NodeJS.ReadableStream) =>
   session(open).pipe(Effect.provide(Layer.merge(sessionLayer(process.cwd()), Procfs.layer())))
+
+/** Runs one line outside any session, for the scheduler: its own cwd (/), process manager and jobs. */
+export const runCommand = (line: string) =>
+  execute(commands, line).pipe(Effect.provide(Layer.merge(sessionLayer("/"), Procfs.layer())))
 
 let consoleInput: ReadStream | undefined
 

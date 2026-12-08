@@ -1,4 +1,4 @@
-import { ByteSize, DateTime, Duration, Effect, Option, Schema, SchemaAST, Stream } from "effect"
+import { ByteSize, DateTime, Duration, Effect, Option, Schema, SchemaAST, Stream, Tracer } from "effect"
 import { InputError } from "./errors"
 import * as Stages from "./stages"
 import { type Unit, unitAnnotation } from "./units"
@@ -162,6 +162,8 @@ export interface Plan {
   /** The element after all stages, for example narrowed by select. */
   readonly element: Element
   readonly stages: ReadonlyArray<Transform>
+  /** Each stage as written, such as `take 2`, for its trace span. */
+  readonly labels: ReadonlyArray<string>
   readonly format: Format
   /** True when the pipeline only chooses a renderer. */
   readonly renderOnly: boolean
@@ -183,6 +185,7 @@ export const plan = Effect.fnUntraced(function* (source: Element, segments: Read
   const stages: Array<Transform> = []
   let format: Format | undefined
 
+  const labels: Array<string> = []
   for (const [name, ...args] of segments) {
     if (name === undefined) return yield* fail("pipeline", "empty stage")
     if (format !== undefined) return yield* fail(format, "must be the last stage")
@@ -238,9 +241,18 @@ export const plan = Effect.fnUntraced(function* (source: Element, segments: Read
         format = renderer
       }
     }
+    if (stages.length > labels.length) labels.push([name, ...args].join(" "))
   }
-  return { element: current, stages, format: format ?? "table", renderOnly: stages.length === 0 } satisfies Plan
+  return { element: current, stages, labels, format: format ?? "table", renderOnly: stages.length === 0 } satisfies Plan
 })
 
-export const apply = <E, R>(plan: Plan, source: Stream.Stream<Row, E, R>): Stream.Stream<Row, E, R> =>
-  plan.stages.reduce((stream, stage) => stage(stream), source)
+/**
+ * Chains the stages onto the source. Each stage runs in a span named after
+ * it; with a parent, the stage spans are siblings under it instead of each
+ * stage's span containing the stages before it.
+ */
+export const apply = <E, R>(plan: Plan, source: Stream.Stream<Row, E, R>, parent?: Tracer.AnySpan): Stream.Stream<Row, E, R> =>
+  plan.stages.reduce(
+    (stream, stage, index) => stage(stream).pipe(Stream.withSpan(plan.labels[index]!, { parent })),
+    parent === undefined ? source : source.pipe(Stream.provideService(Tracer.ParentSpan, parent))
+  )
