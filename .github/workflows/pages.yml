@@ -1,0 +1,51 @@
+# Publishes the demo page to GitHub Pages when web/ changes.
+#
+# The page's files come from main. The emulator and the system image in
+# image/ are built on a Mac (./build.sh, then scripts/build-web.sh) and are
+# kept as they are on gh-pages; scripts/publish-web.sh replaces them.
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - web/**
+      - LICENSE
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          path: site
+      - name: Replace the page, keep the image
+        run: |
+          test -f site/image/qemu-system-aarch64.wasm
+          find site -mindepth 1 -maxdepth 1 ! -name .git ! -name image ! -name .nojekyll -exec rm -rf {} +
+          cp -R web/. site/
+          cp LICENSE site/LICENSE.txt
+          touch site/.nojekyll
+      - name: Push to gh-pages
+        working-directory: site
+        run: |
+          git add -A
+          if git diff --cached --quiet; then
+            echo "The page has not changed."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "deploy: page from ${GITHUB_SHA::7}"
+          git push
