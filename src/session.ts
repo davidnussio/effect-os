@@ -1,5 +1,6 @@
 import { Context, Effect, Layer, Ref } from "effect"
 import { resolve } from "node:path"
+import { Jobs } from "./jobs"
 import { ProcessManager } from "./processes"
 
 /** State owned by one shell session. Commands never change the process cwd. */
@@ -17,5 +18,7 @@ export const currentDirectory = Effect.gen(function* () {
 /** Resolves a path against the session's working directory. */
 export const resolvePath = (path: string) => Effect.map(currentDirectory, cwd => resolve(cwd, path))
 
-/** What every shell session provides to its commands: its own state and a process manager. */
-export const sessionLayer = (cwd: string) => Layer.merge(Session.layer(cwd), ProcessManager.layer())
+/** What every shell session provides to its commands: its own state, a process manager and its jobs. */
+export type SessionServices = Session | ProcessManager | Jobs
+
+export const sessionLayer = (cwd: string) => Layer.mergeAll(Session.layer(cwd), ProcessManager.layer(), Jobs.layer)

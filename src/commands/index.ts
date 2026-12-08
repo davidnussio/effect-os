@@ -4,7 +4,7 @@ import { cat, cd, ls, pwd } from "./files"
 import { ip, mount, uname } from "./kernel"
 import { free, ps, uptime } from "./proc"
 import { config, fibers, logs, services } from "./services"
-import { exec, kill, pid, poweroff, run } from "./system"
+import { exec, fg, jobs, kill, pid, poweroff, run } from "./system"
 
 const HelpEntry = Schema.Struct({ name: Schema.String, usage: Schema.String, description: Schema.String })
 type HelpEntry = typeof HelpEntry.Type
@@ -26,5 +26,5 @@ const help = Command.make({
 export const commands = Command.registry(
   ls, cd, cat, pwd,
   ps, fibers, free, uptime, uname, mount, ip, services, logs, config,
-  pid, run, exec, kill, help, poweroff
+  pid, run, exec, jobs, fg, kill, help, poweroff
 )

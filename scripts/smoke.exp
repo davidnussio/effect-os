@@ -113,6 +113,11 @@ proc release_checks {} {
   command "kill $shell_fiber" $root "$shell_fiber runs the shell service, which the service manager stops\r"
   command "kill $shell_fiber TERM" $root "fibers are interrupted, not signalled; leave out the signal\r"
   command "kill 1" $root "EffectOS stops with poweroff, not with a signal\r"
+  # A background job runs while the prompt returns; fg shows its output.
+  send -- "ls / | select name | take 2 | text &\r"
+  need_match {\[1\] (#[0-9]+)\r}
+  need $root
+  command "fg" $root "\ndev\r" "\netc\r"
   command "services | select name status | text" $root "\nkernel\trunning\r" "\nmount-sys\trunning\r" "\nnetwork\trunning\r" "\nshell\trunning\r"
   command "ip | select name up ipv4 | text" $root "\neth0\ttrue\t10.0.2.15/24\r" "\nlo\ttrue\t127.0.0.1/8\r"
   command "logs | filter service = network | select message | text" $root "\neth0 up with 10.0.2.15/24 via 10.0.2.2\r"
@@ -120,8 +125,9 @@ proc release_checks {} {
   # verify-build.sh compares this with the same pipeline run from TypeScript.
   # Directory sizes depend on the filesystem, so the comparison skips them.
   send -- "ls /lib | filter type != directory | select name type size | json\r"
-  # Serial output lines end in one or more CRs before the LF.
-  set lib_json [need_match {json\r+?\n(\[.*?\])\r+?\neffect:/ # }]
+  # Serial output lines end in one or more CRs before the LF. Readline
+  # redraws the prompt with escape sequences, so allow them before it.
+  set lib_json [need_match {json\r+?\n(\[.*?\])\r+?\n[^\n]*?effect:/ # }]
   set file [open build/guest-lib.json w]
   puts $file [string map {"\r" ""} $lib_json]
   close $file
@@ -167,6 +173,24 @@ proc supervision_checks {} {
   # exec streams a program's output; ending the stream early stops the program.
   command "exec /test/helper print 3 | select source line | text" $root "\nstdout\tline 1\r" "\nstdout\tline 3\r" "\nstderr\tdone\r"
   command "exec /test/helper count | take 2 | select line | text" $root "\n1\r" "\n2\r"
+  command "ps | filter name = helper | json" $root "\n\[\]\r"
+  # Ctrl+C interrupts the foreground command, and its program stops.
+  send -- "exec /test/helper count\r"
+  sleep 0.5
+  send -- "\003"
+  need "^C\r"
+  need $root
+  command "ps | filter name = helper | json" $root "\n\[\]\r"
+  # Interrupting a background pipeline leaves no job fiber and no process.
+  send -- "exec /test/helper count | take 1000000 &\r"
+  need_match {\[1\] (#[0-9]+)\r}
+  need $root
+  sleep 0.3
+  command "ps | filter name = helper | select name | text" $root "\nhelper\r"
+  command "fibers | filter owner = job | select name | text" $root "\n%1 exec /test/helper count | take 1000000\r"
+  command "kill %1" $root
+  command "jobs | select job status | text" $root "\n1\tinterrupted\r"
+  command "fibers | filter owner = job | json" $root "\n\[\]\r"
   command "ps | filter name = helper | json" $root "\n\[\]\r"
   # kill signals a process; init reaps it after its parent has exited.
   send -- "run /test/helper orphan 60\r"

@@ -1,6 +1,7 @@
 import { Effect, Option, Schema, Stream } from "effect"
 import { constants } from "node:os"
 import { FiberError, FiberRegistry } from "../fibers"
+import { JobError, JobInfo, Jobs } from "../jobs"
 import * as Command from "../command"
 import { Power } from "../pid1"
 import { ExitStatus, lines, ProcessIoError, ProcessManager, SpawnError } from "../processes"
@@ -87,15 +88,51 @@ const signalNumber = (text: string): number | undefined => {
   return (constants.signals as Record<string, number | undefined>)[name]
 }
 
+const jobNumber = (text: string) => {
+  const match = /^%?(\d+)$/.exec(text)
+  return match ? Effect.succeed(Number(match[1])) : Effect.fail(new JobError({ job: text, message: "a job looks like %1" }))
+}
+
+export const jobs = Command.make({
+  name: "jobs",
+  description: "List the background jobs of this session",
+  input: Command.NoInput,
+  output: Schema.Array(JobInfo),
+  error: Schema.Never,
+  execute: () => Effect.gen(function* () {
+    return yield* (yield* Jobs).list
+  })
+})
+
+export const fg = Command.make({
+  name: "fg",
+  description: "Wait for a background job (the newest by default) and show its output",
+  input: Schema.Struct({ job: Schema.optionalKey(Schema.String) }),
+  output: Schema.String,
+  error: JobError,
+  arguments: { positional: ["job"] },
+  execute: Effect.fn("fg")(function* ({ job }) {
+    const jobs = yield* Jobs
+    return yield* jobs.wait(job === undefined ? undefined : yield* jobNumber(job))
+  })
+})
+
 export const kill = Command.make({
   name: "kill",
-  description: "Send a signal to a process (kill 123 INT) or interrupt a job's fiber (kill #12)",
+  description: "Send a signal to a process (kill 123 INT), or interrupt a job (kill %1) or its fiber (kill #12)",
   input: Schema.Struct({ target: Schema.String, signal: Schema.optionalKey(Schema.String) }),
   output: Schema.Void,
-  error: Schema.Union([KillError, FiberError, ServiceUnavailableError]),
+  error: Schema.Union([KillError, FiberError, JobError, ServiceUnavailableError]),
   arguments: { positional: ["target", "signal"] },
   capabilities: ["control-processes"],
   execute: Effect.fn("kill")(function* ({ target, signal }) {
+    if (target.startsWith("%")) {
+      if (signal !== undefined) {
+        return yield* new KillError({ target, message: "jobs are interrupted, not signalled; leave out the signal" })
+      }
+      const job = yield* jobNumber(target)
+      return yield* (yield* Jobs).interrupt(job)
+    }
     if (target.startsWith("#")) {
       if (signal !== undefined) {
         return yield* new KillError({ target, message: "fibers are interrupted, not signalled; leave out the signal" })
@@ -107,7 +144,7 @@ export const kill = Command.make({
       return yield* registry.value.interrupt(target)
     }
     if (!/^\d+$/.test(target)) {
-      return yield* new KillError({ target, message: "the target is a process ID such as 123 or a fiber such as #12" })
+      return yield* new KillError({ target, message: "the target is a process ID such as 123, a job such as %1 or a fiber such as #12" })
     }
     const pid = Number(target)
     if (pid === 1 || pid === process.pid) {

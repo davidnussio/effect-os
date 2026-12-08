@@ -111,7 +111,7 @@ test("kill signals processes and refuses PID 1 and bad targets", async () => {
   expect(await failure(`kill ${process.pid}`)).toBe("EffectOS stops with poweroff, not with a signal")
   expect(await failure(`kill ${pid}`)).toBe(`no process ${pid}`)
   expect(await failure("kill 999999 WINCHESTER")).toBe("unknown signal WINCHESTER")
-  expect(await failure("kill shell")).toBe("the target is a process ID such as 123 or a fiber such as #12")
+  expect(await failure("kill shell")).toBe("the target is a process ID such as 123, a job such as %1 or a fiber such as #12")
   expect(await failure("kill #3 TERM")).toBe("fibers are interrupted, not signalled; leave out the signal")
   expect(await failure("kill #3")).toBe("fibers are tracked only by PID 1")
 })

@@ -7,9 +7,8 @@ import * as Command from "./command"
 import { commands } from "./commands"
 import type { FileEntry } from "./commands/files"
 import { renderText } from "./render"
-import type { ProcessManager } from "./processes"
 import { Procfs } from "./procfs"
-import { type Session, sessionLayer } from "./session"
+import { type Session, type SessionServices, sessionLayer } from "./session"
 import { execute, words } from "./shell"
 
 let root = ""
@@ -20,7 +19,7 @@ beforeAll(async () => {
 })
 afterAll(() => rm(root, { recursive: true, force: true }))
 
-const inSession = <A, E>(effect: Effect.Effect<A, E, Session | Procfs | ProcessManager>, cwd = root) =>
+const inSession = <A, E>(effect: Effect.Effect<A, E, SessionServices | Procfs>, cwd = root) =>
   Effect.runPromise(Effect.provide(effect, Layer.merge(sessionLayer(cwd), Procfs.layer(join(root, "proc")))))
 
 test("the registry keeps each command's input and result types", () => {
@@ -119,7 +118,7 @@ test("help lists every command with its synopsis", async () => {
   expect(entries.map(entry => entry.usage)).toEqual([
     "ls <path>", "cd <path>", "cat <path>", "pwd",
     "ps", "fibers", "free", "uptime", "uname", "mount <type> <target>", "ip", "services", "logs", "config",
-    "pid", "run <argv...>", "exec <argv...>", "kill <target> <signal>", "help", "poweroff"
+    "pid", "run <argv...>", "exec <argv...>", "jobs", "fg <job>", "kill <target> <signal>", "help", "poweroff"
   ])
 })
 
