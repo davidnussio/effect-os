@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EffectOS in the browser</title>
+<meta name="description" content="A Linux system whose first process is a TypeScript program written with Effect, booting in your browser.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/bricolage-grotesque@5/index.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/jetbrains-mono@5/index.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<div class="sky" aria-hidden="true"><i></i><i></i><i></i></div>
+<div class="page">
+  <header class="masthead">
+    <h1>EffectOS</h1>
+    <p class="lede">A Linux system whose first process is a TypeScript program. This one is booting in your browser.</p>
+    <p class="sub">PID 1 is a Bun program written with <a href="https://effect.website">Effect</a>. Commands return typed data, pipelines filter and sort it, and services, jobs and schedules are fibers.</p>
+  </header>
+
+  <main>
+    <section class="machine" id="machine" data-state="booting" aria-label="EffectOS console">
+      <div class="console-bar">
+        <ol class="stages" id="stages">
+          <li class="now">Download</li>
+          <li>Emulator</li>
+          <li>Linux</li>
+          <li>EffectOS</li>
+        </ol>
+        <p id="status" role="status">Downloading the emulator and the image, about 125 MB</p>
+      </div>
+      <div id="terminal"></div>
+    </section>
+
+    <section class="try" aria-labelledby="try-title">
+      <h2 id="try-title">Things to try</h2>
+      <p>Choose a command to run it at the prompt, or type your own. <code>help</code> lists them all.</p>
+      <div class="groups">
+        <div class="group" style="--tone: var(--violet)">
+          <h3>Data, not text</h3>
+          <p>Every command returns records; the pipe passes them on.</p>
+          <ul>
+            <li><button class="cmd" data-cmd="help">help</button></li>
+            <li><button class="cmd" data-cmd="ls / | json">ls / | json</button></li>
+            <li><button class="cmd" data-cmd="ps | filter pid &lt; 3">ps | filter pid &lt; 3</button></li>
+            <li><button class="cmd" data-cmd="ls /lib | filter type = file | sort size desc | select name size">ls /lib | filter type = file | sort size desc | select name size</button></li>
+          </ul>
+        </div>
+        <div class="group" style="--tone: var(--green)">
+          <h3>Services and processes</h3>
+          <p>The system's services are fibers of the first process.</p>
+          <ul>
+            <li><button class="cmd" data-cmd="services | select name status | text">services | select name status | text</button></li>
+            <li><button class="cmd" data-cmd="fibers">fibers</button></li>
+            <li><button class="cmd" data-cmd="exec helper print 3 | select source line">exec helper print 3 | select source line</button></li>
+            <li><button class="cmd" data-cmd="exec helper count">exec helper count</button></li>
+            <li><button class="cmd key" data-key="&#3;">Ctrl+C, to stop it</button></li>
+          </ul>
+        </div>
+        <div class="group" style="--tone: var(--amber)">
+          <h3>Jobs and schedules</h3>
+          <p>Run in the background, or again every few seconds.</p>
+          <ul>
+            <li><button class="cmd" data-cmd="ls / | select name | take 2 | text &amp;">ls / | select name | take 2 | text &amp;</button></li>
+            <li><button class="cmd" data-cmd="jobs">jobs</button></li>
+            <li><button class="cmd" data-cmd="schedule tick 5s &quot;uptime | text&quot;">schedule tick 5s "uptime | text"</button></li>
+            <li><button class="cmd" data-cmd="schedules | select name runs lastStatus">schedules | select name runs lastStatus</button></li>
+            <li><button class="cmd" data-cmd="unschedule tick">unschedule tick</button></li>
+          </ul>
+        </div>
+        <div class="group" style="--tone: var(--rose)">
+          <h3>What just happened</h3>
+          <p>Every command leaves a trace and a count.</p>
+          <ul>
+            <li><button class="cmd" data-cmd="traces | take 10">traces | take 10</button></li>
+            <li><button class="cmd" data-cmd="metrics">metrics</button></li>
+            <li><button class="cmd" data-cmd="poweroff">poweroff</button></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="notes">
+      <div>
+        <h2>It is the real image</h2>
+        <p>The page runs the same ARM64 kernel and initramfs as a real machine, in <a href="https://github.com/ktock/qemu-wasm">QEMU compiled to WebAssembly</a>. Nothing is sent to a server.</p>
+      </div>
+      <div>
+        <h2>It is slower here</h2>
+        <p>The CPU is emulated, so booting takes about half a minute and commands take longer than on hardware. The guest has no network.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p>EffectOS is released under the <a href="./LICENSE.txt">MIT License</a>. This page includes third-party software under its own licenses: QEMU and <a href="https://github.com/ktock/qemu-wasm">QEMU Wasm</a> (GPL-2.0), the Linux kernel (GPL-2.0), musl (MIT), libgcc and libstdc++ (GPL-3.0 with the GCC Runtime Library Exception), Bun (MIT), <a href="https://github.com/xtermjs/xterm.js">xterm.js</a> (MIT), <a href="https://github.com/mame/xterm-pty">xterm-pty</a> (MIT), <a href="https://github.com/gzuidhof/coi-serviceworker">coi-serviceworker</a> (MIT), and the typefaces Bricolage Grotesque and JetBrains Mono (OFL-1.1).</p>
+  </footer>
+</div>
+
+<!-- GitHub Pages cannot send the headers that WebAssembly threads need; this service worker adds them. -->
+<script src="./coi-serviceworker.js"></script>
+<script src="./effectos-module.js"></script>
+<script src="./image/load.js"></script>
+<script type="module">
+  import "https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.js"
+  import "https://cdn.jsdelivr.net/npm/xterm-pty@0.10.1/index.js"
+  import initEmscriptenModule from "./image/out.js"
+
+  const machine = document.getElementById("machine")
+  const status = document.getElementById("status")
+  const stages = [...document.querySelectorAll("#stages li")]
+  const buttons = [...document.querySelectorAll(".cmd")]
+  const host = document.getElementById("terminal")
+
+  // Stage n is in progress; the ones before it are done.
+  const setStage = (n, text) => {
+    stages.forEach((stage, i) => {
+      stage.classList.toggle("done", i < n)
+      stage.classList.toggle("now", i === n)
+    })
+    if (text) status.textContent = text
+  }
+  const fail = error => {
+    machine.dataset.state = "failed"
+    status.textContent = `The emulator did not start: ${error?.message ?? error}`
+  }
+
+  const cols = 120
+  // The columns are fixed, so the type size follows the width down to a
+  // legible minimum; below that the terminal scrolls sideways.
+  const fontSize = () => Math.max(12, Math.min(16, Math.floor((host.clientWidth - 30) / (cols * 0.6))))
+  const xterm = new Terminal({
+    cols,
+    rows: 24,
+    fontFamily: '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, Menlo, monospace',
+    fontSize: fontSize(),
+    lineHeight: 1.15,
+    cursorBlink: true,
+    theme: {
+      background: "#14182e", foreground: "#dfe4fb", cursor: "#f0a030", cursorAccent: "#14182e",
+      selectionBackground: "#5b4be066",
+      black: "#14182e", red: "#f0708f", green: "#5fd6b0", yellow: "#f5b95c", blue: "#8ea2ff",
+      magenta: "#c79bff", cyan: "#6fd3e8", white: "#dfe4fb",
+      brightBlack: "#6b76a8", brightRed: "#ff9dbd", brightGreen: "#8eebcd", brightYellow: "#ffd08a",
+      brightBlue: "#b3c0ff", brightMagenta: "#dcc0ff", brightCyan: "#a3e7f5", brightWhite: "#ffffff"
+    }
+  })
+  await document.fonts.load('15px "JetBrains Mono Variable"').catch(() => {})
+  xterm.open(host)
+  new ResizeObserver(() => {
+    const size = fontSize()
+    if (xterm.options.fontSize !== size) xterm.options.fontSize = size
+  }).observe(host)
+
+  const { master, slave } = openpty()
+  xterm.loadAddon(master)
+  Module.pty = slave
+
+  // The buttons type at the prompt, as the keyboard would.
+  buttons.forEach(button => {
+    button.disabled = true
+    button.addEventListener("click", () => {
+      xterm.paste(button.dataset.key ?? `${button.dataset.cmd}\n`)
+      // Bring the terminal back into view, so the answer is seen.
+      xterm.focus({ preventScroll: true })
+      machine.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" })
+      button.classList.remove("sent")
+      void button.offsetWidth
+      button.classList.add("sent")
+    })
+  })
+
+  const started = performance.now()
+  let stage = 0
+  const watch = setInterval(() => {
+    if (machine.dataset.state === "failed") return clearInterval(watch)
+    // cursorY counts from the top of the viewport, getLine from the top of the scrollback.
+    const buffer = xterm.buffer.active
+    const text = buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString() ?? ""
+    if (stage === 2 && buffer.baseY + buffer.cursorY > 0) {
+      stage = 3
+      setStage(2, "Linux is booting")
+    }
+    if (text.includes("effect:/ #")) {
+      clearInterval(watch)
+      setStage(4, `Ready in ${((performance.now() - started) / 1000).toFixed(0)} s. Type at the prompt.`)
+      machine.dataset.state = "ready"
+      buttons.forEach(button => { button.disabled = false })
+    }
+  }, 250)
+
+  setStage(1, "Starting the emulator")
+  try {
+    await initEmscriptenModule(Module)
+  } catch (error) {
+    fail(error)
+    throw error
+  }
+  // Same workaround as the QEMU Wasm demos: poll the pty instead of blocking.
+  const poll = Module.TTY.stream_ops.poll
+  Module.TTY.stream_ops.poll = function (stream, timeout) {
+    if (!Module.pty.readable) return (Module.pty.readable ? 1 : 0) | (Module.pty.writable ? 4 : 0)
+    return poll.call(stream, timeout)
+  }
+  stage = 2
+  setStage(2, "Waiting for Linux")
+</script>
+</body>
+</html>

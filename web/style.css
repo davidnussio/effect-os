@@ -1,0 +1,266 @@
+/* EffectOS demo page. A light, cool page with the machine as the one dark
+   object on it; violet for the shell's pipes, amber while it boots, green
+   once it runs. */
+:root {
+  --fog: #e8ecf6;
+  --paper: #f7f8fc;
+  --ink: #1a2142;
+  --ink-soft: #566089;
+  --line: #cfd6ea;
+  --hull: #14182e;
+  --hull-edge: #2b3360;
+  --violet: #5b4be0;
+  --amber: #f0a030;
+  --green: #2fb58c;
+  --rose: #e8598a;
+  --display: "Bricolage Grotesque Variable", "Bricolage Grotesque", system-ui, sans-serif;
+  --mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+* { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--fog);
+  color: var(--ink);
+  font: 400 1.0625rem/1.55 var(--display);
+  overflow-x: hidden;
+}
+
+/* Three soft fields of colour that drift slowly behind the page. */
+.sky {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.sky i {
+  position: absolute;
+  width: 46rem;
+  height: 46rem;
+  border-radius: 50%;
+  filter: blur(90px);
+  opacity: 0.5;
+  will-change: transform;
+  animation: drift 38s ease-in-out infinite alternate;
+}
+.sky i:nth-child(1) { background: #b9aeff; top: -18rem; left: -10rem; }
+.sky i:nth-child(2) { background: #ffd9a0; top: 4rem; right: -20rem; animation-duration: 46s; animation-delay: -12s; }
+.sky i:nth-child(3) { background: #a9ecd6; top: 34rem; left: 18%; animation-duration: 54s; animation-delay: -25s; }
+@keyframes drift {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(5rem, 3rem, 0) scale(1.12); }
+}
+
+.page {
+  width: min(100% - 2rem, 76rem);
+  margin: 0 auto;
+  padding: clamp(1.5rem, 5vw, 4rem) 0 3rem;
+}
+
+a { color: var(--violet); text-underline-offset: 0.18em; }
+a:hover { color: var(--ink); }
+:focus-visible { outline: 3px solid var(--violet); outline-offset: 3px; border-radius: 6px; }
+
+/* Masthead */
+.masthead { max-width: 46rem; }
+.masthead h1 {
+  margin: 0;
+  font-size: clamp(3rem, 9vw, 5.5rem);
+  font-weight: 760;
+  line-height: 0.95;
+  letter-spacing: -0.035em;
+}
+.lede {
+  margin: 1rem 0 0;
+  font-size: clamp(1.125rem, 2.2vw, 1.375rem);
+  line-height: 1.4;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+.sub {
+  margin: 0.75rem 0 0;
+  color: var(--ink-soft);
+  max-width: 40rem;
+  text-wrap: pretty;
+}
+
+/* The machine. Its halo is a separate layer whose opacity alone changes, so
+   the animation costs the emulator nothing. */
+.machine {
+  position: relative;
+  margin-top: clamp(1.5rem, 4vw, 2.75rem);
+  background: var(--hull);
+  border: 1px solid var(--hull-edge);
+  border-radius: 18px;
+  box-shadow: 0 1px 0 #ffffff14 inset, 0 30px 60px -28px #1a214299;
+}
+.machine::before {
+  content: "";
+  position: absolute;
+  inset: -7px;
+  z-index: -1;
+  border-radius: 24px;
+  background: var(--amber);
+  opacity: 0.28;
+  will-change: opacity;
+  transition: opacity 0.8s ease, background 0.8s ease;
+}
+.machine[data-state="booting"]::before { animation: warm 2.8s ease-in-out infinite; }
+.machine[data-state="ready"]::before { background: var(--green); opacity: 0.3; }
+.machine[data-state="failed"]::before { background: var(--rose); opacity: 0.4; }
+@keyframes warm {
+  0%, 100% { opacity: 0.12; }
+  50% { opacity: 0.34; }
+}
+
+.console-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--hull-edge);
+  border-radius: 17px 17px 0 0;
+  background: linear-gradient(#1b2040, #171b34);
+  color: #c9d0ee;
+  font: 500 0.875rem/1.3 var(--mono);
+}
+
+/* Boot stages: a real sequence, so they are shown in order. They change at
+   once: the emulator keeps the main thread busy, and a transition would stall. */
+.stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.stages li {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: #7c86b3;
+}
+.stages li::before {
+  content: "";
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: #3a4374;
+}
+.stages li.done { color: #c9d0ee; }
+.stages li.done::before { background: var(--green); }
+.stages li.now { color: #fff; }
+.stages li.now::before {
+  background: var(--amber);
+  animation: ping 1.4s ease-in-out infinite;
+}
+@keyframes ping {
+  50% { opacity: 0.35; }
+}
+
+#status {
+  margin: 0 0 0 auto;
+  min-width: 0;
+  color: #9aa4d0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.machine[data-state="ready"] #status { color: #7fe3c1; }
+.machine[data-state="failed"] #status { color: #ff9dbd; }
+
+/* The terminal keeps its columns; on a narrow screen it scrolls sideways. */
+#terminal {
+  padding: 0.75rem 0.5rem 0.75rem 0.9rem;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-color: #3a4374 transparent;
+}
+#terminal .xterm { margin: 0 auto; }
+#terminal .xterm-viewport { background: transparent !important; scrollbar-color: #3a4374 transparent; }
+
+/* Commands */
+.try { margin-top: clamp(2.25rem, 6vw, 4rem); }
+.try h2, .notes h2 {
+  margin: 0;
+  font-size: clamp(1.625rem, 3.4vw, 2.25rem);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+.try > p { margin: 0.5rem 0 0; color: var(--ink-soft); max-width: 40rem; }
+
+.groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 1.75rem 2rem;
+  margin-top: 1.5rem;
+}
+.group { min-width: 0; padding-top: 0.9rem; border-top: 3px solid var(--tone, var(--violet)); }
+.group h3 { margin: 0; font-size: 1.125rem; font-weight: 680; }
+.group p { margin: 0.25rem 0 0; color: var(--ink-soft); font-size: 0.9375rem; }
+.group ul { display: grid; gap: 0.5rem; margin: 0.9rem 0 0; padding: 0; list-style: none; }
+
+.cmd {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.55rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 500 0.875rem/1.35 var(--mono);
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+.cmd::before {
+  content: "#";
+  flex: none;
+  margin-right: 0.6rem;
+  color: var(--tone, var(--violet));
+  font-weight: 700;
+}
+.cmd:hover:not(:disabled) { border-color: var(--tone, var(--violet)); background: #fff; }
+.cmd:active:not(:disabled) { transform: translateY(1px); }
+.cmd:disabled { color: #8a92b4; cursor: progress; }
+.cmd.sent { animation: sent 0.6s ease; }
+@keyframes sent {
+  0% { background: color-mix(in srgb, var(--tone, var(--violet)) 28%, #fff); }
+  100% { background: var(--paper); }
+}
+.cmd.key::before { content: "⌃"; }
+
+/* Notes and footer */
+.notes {
+  margin-top: clamp(2.25rem, 6vw, 4rem);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: 1.5rem 3rem;
+}
+.notes h2 { font-size: 1.25rem; }
+.notes p { margin: 0.4rem 0 0; color: var(--ink-soft); max-width: 34rem; }
+
+footer {
+  margin-top: 3rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--line);
+  color: var(--ink-soft);
+  font-size: 0.875rem;
+  max-width: 60rem;
+}
+footer p { margin: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sky i, .machine[data-state="booting"]::before, .stages li.now::before, .cmd.sent { animation: none; }
+  .cmd, .machine::before { transition: none; }
+}
