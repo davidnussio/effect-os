@@ -66,6 +66,33 @@ a { color: var(--violet); text-underline-offset: 0.18em; }
 a:hover { color: var(--ink); }
 :focus-visible { outline: 3px solid var(--violet); outline-offset: 3px; border-radius: 6px; }
 
+/* Advice to run the system locally, before anything else on the page. */
+.advice {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  align-items: center;
+  gap: 1rem 2.5rem;
+  margin-bottom: clamp(1.75rem, 5vw, 3.25rem);
+  padding: 1.1rem 1.25rem;
+  border: 1px solid #f0a03066;
+  border-left: 5px solid var(--amber);
+  border-radius: 14px;
+  background: #fff7e8cc;
+}
+.advice > * { min-width: 0; }
+.advice h2 { margin: 0; font-size: 1.125rem; font-weight: 700; }
+.advice p { margin: 0.3rem 0 0; font-size: 0.9375rem; color: #4a4a63; text-wrap: pretty; }
+.advice pre {
+  margin: 0;
+  padding: 0.85rem 1rem;
+  border-radius: 10px;
+  background: var(--hull);
+  color: #dfe4fb;
+  font: 500 0.8125rem/1.6 var(--mono);
+  font-variant-ligatures: none;
+  overflow-x: auto;
+}
+
 /* Masthead */
 .masthead { max-width: 46rem; }
 .masthead h1 {

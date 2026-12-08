@@ -13,6 +13,17 @@
 <body>
 <div class="sky" aria-hidden="true"><i></i><i></i><i></i></div>
 <div class="page">
+  <aside class="advice" aria-labelledby="advice-title">
+    <div>
+      <h2 id="advice-title">Better in a terminal</h2>
+      <p>This page emulates the CPU in your browser, so it is slow and has no network. To try everything without those limits, run EffectOS in QEMU on an Apple Silicon Mac with Bun 1.4.5 and QEMU installed. The <a href="https://github.com/davidnussio/effect-os/blob/main/docs/TOUR.md">guided tour</a> (in Italian) shows what to do at the prompt.</p>
+    </div>
+    <pre><code>git clone https://github.com/davidnussio/effect-os.git
+cd effect-os
+./build.sh
+./boot.sh</code></pre>
+  </aside>
+
   <header class="masthead">
     <h1>EffectOS</h1>
     <p class="lede">A Linux system whose first process is a TypeScript program. This one is booting in your browser.</p>

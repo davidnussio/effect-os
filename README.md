@@ -2,6 +2,17 @@
 
 EffectOS is an experimental ARM64 Linux userspace built with Bun, TypeScript and Effect v4. Linux starts the compiled Bun executable at `/init` as PID 1. Init is a graph of Effect services (kernel, signals, power, mounts, config, network, procfs, processes and the shell), started in dependency order and released in reverse. The network service loads the virtio-net driver and configures the interface from the settings. Its commands run inside Bun. Init restarts the shell when it ends, reaps orphaned processes and shuts the guest down on SIGTERM or SIGINT. Each command declares Effect Schema contracts for its input, output and errors and returns typed data. The shell decodes its arguments, runs typed pipelines such as `ps | filter residentBytes > 10MB | sort pid desc | select pid name` and renders the result as a table, JSON, CSV or text. The [design note](docs/design/commands.md) explains how the same contracts feed typed pipelines and MCP.
 
+**[Try the demo in your browser](https://davidnussio.github.io/effect-os/)**. It runs the real image in QEMU compiled to WebAssembly, so it is slow and has no network. To try everything without those limits, run it in QEMU in a terminal, on an Apple Silicon Mac with Bun 1.4.5 and QEMU (`brew install qemu`):
+
+```sh
+git clone https://github.com/davidnussio/effect-os.git
+cd effect-os
+./build.sh
+./boot.sh
+```
+
+[docs/TOUR.md](docs/TOUR.md) (in Italian) is a guided sequence of commands to try at the prompt.
+
 The build assembles the initramfs from an empty directory. The [rootfs manifest](scripts/initramfs.mtree) lists the executable, musl loader, shared libraries, mountpoints, OS identification and early console. macOS bsdtar writes the character device `/dev/console` (5, 1) directly into the archive, so an ordinary user can build the image.
 
 ## Build and verify
