@@ -36,7 +36,7 @@ echo 'Release image checks passed, including guest poweroff. Serial transcript s
 diff -u build/expected-lib.json build/guest-lib.json
 echo 'The guest pipeline produced the same JSON as the TypeScript pipeline on the host.'
 
-# Linux unpacks concatenated initramfs archives in order. Each test image is a
+# Linux unpacks concatenated initramfs archives in order. A test image is a
 # copy of the release archive followed by an overlay.
 test_image() {
   local name=$1 overlay=$2
@@ -47,18 +47,15 @@ test_image() {
   ) | gzip -n >> "$second/$name.cpio.gz"
 }
 
-mkdir -p "$second/supervision/test"
-install -m 0755 build/test-helper "$second/supervision/test/helper"
-test_image supervision "$second/supervision"
-# The kernel command line shortens the SIGTERM grace period of this guest.
+# The release image ships /bin/helper. The kernel command line shortens the
+# SIGTERM grace period of this guest.
 EFFECTOS_CMDLINE="effectos.processes.termGraceSeconds=1" \
-  EFFECTOS_INITRD="$second/supervision.cpio.gz" expect scripts/smoke.exp supervision
+  EFFECTOS_INITRD="$second/initramfs.cpio.gz" expect scripts/smoke.exp supervision
 echo 'Supervision checks passed. Serial transcript saved in build/supervision.log.'
 
 # Replace the empty /sys directory with a dangling symlink to exercise ENOENT
 # in the same ELF.
-mkdir -p "$second/broken-sys/test"
-install -m 0755 build/test-helper "$second/broken-sys/test/helper"
+mkdir -p "$second/broken-sys"
 ln -s /absent-sys-mountpoint "$second/broken-sys/sys"
 test_image mount-failure "$second/broken-sys"
 EFFECTOS_INITRD="$second/mount-failure.cpio.gz" expect scripts/smoke.exp failed-mount

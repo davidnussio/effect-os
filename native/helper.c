@@ -1,5 +1,5 @@
-// Guest test helper. verify-build.sh appends it to a copy of the initramfs as
-// /test/helper; the release image does not contain it.
+// /bin/helper: a small static program for trying and testing how EffectOS
+// manages Linux processes: exit status, orphans, signals and output streams.
 //
 //   helper exit STATUS              exit with STATUS
 //   helper orphan SECONDS [stubborn] fork a child that outlives this process,

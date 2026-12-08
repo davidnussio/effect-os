@@ -1,5 +1,7 @@
 #mtree
 /set uid=0 gid=0 time=0
+./bin type=dir mode=0755
+./bin/helper type=file mode=0755
 ./dev type=dir mode=0755
 ./dev/console type=char mode=0600 device=native,5,1
 ./etc type=dir mode=0755

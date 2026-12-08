@@ -38,7 +38,7 @@ unzip -p "$cache/bun-linux-aarch64-musl-1.4.5.zip" bun-linux-aarch64-musl/bun > 
 chmod 755 "$runtime"
 
 root="$work/rootfs"
-mkdir -p "$root/etc" "$root/lib" "$root/usr/lib" "$work/project"
+mkdir -p "$root/bin" "$root/etc" "$root/lib" "$root/usr/lib" "$work/project"
 tar -xpf "$cache/musl-1.2.6-r7.apk" -C "$root" lib/ld-musl-aarch64.so.1
 tar -xpf "$cache/libgcc-15.2.0-r9.apk" -C "$root" usr/lib/libgcc_s.so.1
 tar -xpf "$cache/libstdc++-15.2.0-r9.apk" -C "$root" usr/lib/libstdc++.so.6.0.34
@@ -56,10 +56,10 @@ tar -xf "$cache/zig-aarch64-macos-0.15.2.tar.xz" -C "$work"
 ZIG_GLOBAL_CACHE_DIR="$cache/zig" "$work/zig-aarch64-macos-0.15.2/zig" cc \
   -target aarch64-linux-musl -shared -fPIC -Os -s native/linux.c \
   -o "$root/lib/libeffectos.so"
-# Static guest test helper, kept outside the release rootfs.
+# A static program for trying process management from the shell.
 ZIG_GLOBAL_CACHE_DIR="$cache/zig" "$work/zig-aarch64-macos-0.15.2/zig" cc \
-  -target aarch64-linux-musl -static -Os -s native/test-helper.c \
-  -o "$work/test-helper"
+  -target aarch64-linux-musl -static -Os -s native/helper.c \
+  -o "$root/bin/helper"
 
 cp -R src package.json bun.lock tsconfig.json "$work/project/"
 (
@@ -86,7 +86,7 @@ cp scripts/effectos.conf "$root/etc/effectos.conf"
 
 cp "$cache/vmlinuz-virt-7.3.7-1" "$work/vmlinuz-virt"
 (cd "$work" && shasum -a 256 vmlinuz-virt initramfs.cpio.gz > SHA256SUMS)
-for artifact in vmlinuz-virt initramfs.cpio.gz SHA256SUMS test-helper; do
+for artifact in vmlinuz-virt initramfs.cpio.gz SHA256SUMS; do
   mv "$work/$artifact" "$out/$artifact"
 done
 cat "$out/SHA256SUMS"

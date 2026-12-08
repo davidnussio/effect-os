@@ -2,8 +2,9 @@
 # Drive the same serial console as the interactive launcher.
 #   smoke.exp               release image: the milestone commands, jobs,
 #                           schedules, traces, EOF, poweroff
-#   smoke.exp supervision   test image: child status, reaping, cleanup of jobs
-#                           and schedules, SIGINT, SIGKILL
+#   smoke.exp supervision   release image with a shorter grace period: child
+#                           status, reaping, cleanup of jobs and schedules,
+#                           SIGINT, SIGKILL
 #   smoke.exp failed-mount  test image: mount error, shell, SIGTERM
 cd [file join [file dirname [info script]] ..]
 set mode [expr {$argv eq "" ? "release" : $argv}]
@@ -89,6 +90,10 @@ proc release_checks {} {
   command "cat /sys/class/tty/console/dev" $root "5:1\r"
   command "cat /etc/os-release" $root {NAME="EffectOS"}
   command "ls /test" $root "ENOENT"
+  # /bin/helper is the image's example program; PATH lets the shell find it.
+  command "ls /bin | select name type | text" $root "\nhelper\tfile\r"
+  command "exec helper print 2 | select source line | text" $root "\nstdout\tline 1\r" "\nstdout\tline 2\r" "\nstderr\tdone\r"
+  command "exec helper exit 3" $root "helper exited with status 3\r"
   command "cat" $root "Usage: cat <path>\r"
   command "cd /init" $root "ENOTDIR"
   command "uname" $root "sysname: Linux\r" "release: 7.3.7-1-virt\r" "machine: aarch64\r"
@@ -119,7 +124,7 @@ proc release_checks {} {
   send -- "ls / | select name | take 2 | text &\r"
   need_match {\[1\] (#[0-9]+)\r}
   need $root
-  command "fg" $root "\ndev\r" "\netc\r"
+  command "fg" $root "\nbin\r" "\ndev\r"
   # A schedule runs a command line on an Effect Schedule until unschedule.
   command {schedule tick 1s "uptime | text"} $root "name: tick\r" "when: 1s\r" "command: uptime | text\r"
   sleep 2.5
@@ -177,9 +182,9 @@ proc supervision_checks {} {
   need $root
   command "config | filter source = cmdline | text" $root "\nprocesses.termGraceSeconds\t1\tcmdline\r"
   # Bun reaps its own child and reports the status.
-  command "run /test/helper exit 7" $root "status: 7\r"
+  command "run /bin/helper exit 7" $root "status: 7\r"
   # The orphan is adopted by PID 1 and must be reaped after it exits.
-  send -- "run /test/helper orphan 2\r"
+  send -- "run helper orphan 2\r"
   set orphan [need_match {\norphan ([0-9]+)\r}]
   need "status: 0\r"
   need $root
@@ -189,46 +194,46 @@ proc supervision_checks {} {
   sleep 3
   command "cat /proc/$orphan/stat" $root "ENOENT"
   # exec streams a program's output; ending the stream early stops the program.
-  command "exec /test/helper print 3 | select source line | text" $root "\nstdout\tline 1\r" "\nstdout\tline 3\r" "\nstderr\tdone\r"
-  command "exec /test/helper count | take 2 | select line | text" $root "\n1\r" "\n2\r"
+  command "exec helper print 3 | select source line | text" $root "\nstdout\tline 1\r" "\nstdout\tline 3\r" "\nstderr\tdone\r"
+  command "exec helper count | take 2 | select line | text" $root "\n1\r" "\n2\r"
   command "ps | filter name = helper | json" $root "\n\[\]\r"
   # Ctrl+C interrupts the foreground command, and its program stops.
-  send -- "exec /test/helper count\r"
+  send -- "exec helper count\r"
   sleep 0.5
   send -- "\003"
   need "^C\r"
   need $root
   command "ps | filter name = helper | json" $root "\n\[\]\r"
   # Interrupting a background pipeline leaves no job fiber and no process.
-  send -- "exec /test/helper count | take 1000000 &\r"
+  send -- "exec helper count | take 1000000 &\r"
   need_match {\[1\] (#[0-9]+)\r}
   need $root
   sleep 0.3
   command "ps | filter name = helper | select name | text" $root "\nhelper\r"
-  command "fibers | filter owner = job | select name | text" $root "\n%1 exec /test/helper count | take 1000000\r"
+  command "fibers | filter owner = job | select name | text" $root "\n%1 exec helper count | take 1000000\r"
   command "kill %1" $root
   command "jobs | select job status | text" $root "\n1\tinterrupted\r"
   command "fibers | filter owner = job | json" $root "\n\[\]\r"
   command "ps | filter name = helper | json" $root "\n\[\]\r"
   # Cancelling a schedule interrupts its run in progress and stops its program.
-  command {schedule counter 1s "exec /test/helper count | take 1000000"} $root "name: counter\r"
+  command {schedule counter 1s "exec helper count | take 1000000"} $root "name: counter\r"
   sleep 1.5
   command "ps | filter name = helper | select name | text" $root "\nhelper\r"
   command "unschedule counter" $root
   command "ps | filter name = helper | json" $root "\n\[\]\r"
   command "fibers | filter owner = schedule | json" $root "\n\[\]\r"
   # kill signals a process; init reaps it after its parent has exited.
-  send -- "run /test/helper orphan 60\r"
+  send -- "run helper orphan 60\r"
   set sleeper [need_match {\norphan ([0-9]+)\r}]
   need $root
   command "kill $sleeper" $root
   sleep 1
   command "cat /proc/$sleeper/stat" $root "ENOENT"
   # This orphan ignores SIGTERM, so shutdown must escalate to SIGKILL.
-  send -- "run /test/helper orphan 60 stubborn\r"
+  send -- "run helper orphan 60 stubborn\r"
   need_match {\norphan ([0-9]+)\r}
   need $root
-  send -- "run /test/helper kill 2 1\r"
+  send -- "run helper kill 2 1\r"
   need "EffectOS init: SIGINT received, shutting down"
   need "EffectOS processes: still running after 1 s, sending SIGKILL"
   expect_poweroff
@@ -245,7 +250,7 @@ proc failed_mount_checks {} {
   command "mount | filter type = devtmpfs | select target | text" $root "\n/dev\r"
   command "pid" $root "pid: 1\r"
   # An external SIGTERM takes the same shutdown path as poweroff.
-  send -- "run /test/helper kill 15 1\r"
+  send -- "run helper kill 15 1\r"
   need "EffectOS init: SIGTERM received, shutting down"
   # Every started service is released in reverse order; network never started.
   need "EffectOS shell: stopping"
