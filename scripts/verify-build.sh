@@ -47,10 +47,9 @@ test_image() {
   ) | gzip -n >> "$second/$name.cpio.gz"
 }
 
-# The release image ships /bin/helper. The kernel command line shortens the
-# SIGTERM grace period of this guest.
-EFFECTOS_CMDLINE="effectos.processes.termGraceSeconds=1" \
-  EFFECTOS_INITRD="$second/initramfs.cpio.gz" expect scripts/smoke.exp supervision
+# The release image ships /bin/helper. smoke.exp shortens the SIGTERM grace
+# period of this guest on the kernel command line.
+EFFECTOS_INITRD="$second/initramfs.cpio.gz" expect scripts/smoke.exp supervision
 echo 'Supervision checks passed. Serial transcript saved in build/supervision.log.'
 
 # Replace the empty /sys directory with a dangling symlink to exercise ENOENT

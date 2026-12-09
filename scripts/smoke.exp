@@ -18,6 +18,11 @@ if {![info exists transcripts($mode)]} {
   exit 2
 }
 log_file -noappend $transcripts($mode)
+# The supervision checks expect a 1 s SIGTERM grace period, set on the kernel
+# command line so that config reports it with the source cmdline.
+if {$mode eq "supervision"} {
+  set env(EFFECTOS_CMDLINE) "effectos.processes.termGraceSeconds=1"
+}
 set deadline [expr {[clock seconds] + 60}]
 spawn -noecho ./boot.sh
 
