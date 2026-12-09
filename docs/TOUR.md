@@ -119,7 +119,7 @@ exec helper count
 - `exec` trasforma stdout e stderr del programma in righe `{ source, line }`, che puoi filtrare come gli altri dati.
 - `exec helper exit 3` fallisce con un errore tipizzato; `run helper exit 7` invece restituisce lo stato di uscita.
 - `take 5` chiude il flusso e ferma il programma.
-- `exec helper count` non finisce da solo: premi **Ctrl+C** per interromperlo. Poi `ps | filter name = helper` deve essere vuoto.
+- `exec helper count` non finisce da solo: le righe compaiono mentre conta, premi **Ctrl+C** per interromperlo. Poi `ps | filter name = helper` deve essere vuoto.
 
 Processi in background e processi orfani:
 

@@ -8,6 +8,14 @@ const scalar = (value: unknown): string =>
     : Predicate.isObject(value) ? JSON.stringify(value)
     : String(value)
 
+const tableLine = (cells: ReadonlyArray<string>, widths: ReadonlyArray<number>, rightAligned: ReadonlyArray<boolean>) =>
+  cells.map((cell, index) =>
+    rightAligned[index] ? cell.padStart(widths[index]!)
+      // The last column is not padded, so lines carry no trailing spaces.
+      : index === cells.length - 1 ? cell
+      : cell.padEnd(widths[index]!)
+  ).join("  ")
+
 const table = (
   rows: ReadonlyArray<{ readonly [key: string]: unknown }>,
   columns = Object.keys(rows[0] ?? {}),
@@ -15,12 +23,7 @@ const table = (
 ) => {
   const cells = [columns, ...rows.map(row => columns.map(column => scalar(row[column])))]
   const widths = columns.map((_, index) => Math.max(...cells.map(line => line[index]!.length)))
-  const pad = (cell: string, index: number) =>
-    rightAligned[index] ? cell.padStart(widths[index]!)
-      // The last column is not padded, so lines carry no trailing spaces.
-      : index === columns.length - 1 ? cell
-      : cell.padEnd(widths[index]!)
-  return cells.map(line => line.map(pad).join("  "))
+  return cells.map(line => tableLine(line, widths, rightAligned))
 }
 
 // DateTime values are objects too, but render as a single value.
@@ -88,3 +91,40 @@ export const renderRows = Effect.fnUntraced(function* (format: Format, element: 
       return rows.map(row => columns.map(column => scalar(row[column])).join("\t") + "\n").join("")
   }
 })
+
+/**
+ * Renders rows one at a time, for a command that is still running: each
+ * call returns the lines of one row, with the table header before the
+ * first. A table column starts as wide as its header, its longest literal
+ * value and the rows already `seen`; a longer cell widens the column from
+ * that row on, since printed lines stay as they are. JSON and CSV need the
+ * last row, so they have no live form.
+ */
+export const liveRows = (
+  format: Format,
+  element: Element,
+  seen: ReadonlyArray<Row>,
+  options: { readonly alignNumbers: boolean }
+): ((row: Row) => string) | undefined => {
+  const columns = element.fields.map(field => field.name)
+  const cellsOf = (row: Row) => columns.map(column => scalar(row[column]))
+  if (format === "text") return row => cellsOf(row).join("\t") + "\n"
+  if (format !== "table") return undefined
+  const rightAligned = element.fields.map(field => options.alignNumbers && field.kind._tag === "number")
+  const widths = element.fields.map(field => Math.max(
+    field.name.length,
+    ...(field.kind._tag === "literal" ? field.kind.values.map(value => String(value).length) : [])
+  ))
+  const fit = (cells: ReadonlyArray<string>) => {
+    cells.forEach((cell, index) => { widths[index] = Math.max(widths[index]!, cell.length) })
+    return cells
+  }
+  for (const row of seen) fit(cellsOf(row))
+  let started = false
+  return row => {
+    const cells = fit(cellsOf(row))
+    const header = started ? "" : tableLine(columns, widths, rightAligned) + "\n"
+    started = true
+    return header + tableLine(cells, widths, rightAligned) + "\n"
+  }
+}

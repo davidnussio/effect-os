@@ -64,6 +64,46 @@ test("ending the stream early stops the process", async () => {
   expect(await waitUntil(() => !alive(pid))).toBe(true)
 })
 
+// Runs a line as the foreground shell does, with a writer for live rows.
+const live = (line: string) => {
+  const writes: Array<string> = []
+  const fiber = Effect.runFork(execute(commands, line, { write: text => { writes.push(text) } }).pipe(
+    Effect.provide(Layer.merge(sessionLayer(directory), Procfs.layer()))
+  ))
+  return { writes, fiber }
+}
+
+test("a quick command renders one table at the end, even with a writer", async () => {
+  const { writes, fiber } = live(`exec sh -c "echo one; echo three"`)
+  expect(await Effect.runPromise(Fiber.join(fiber))).toBe("source  line\nstdout  one\nstdout  three\n")
+  expect(writes).toEqual([])
+})
+
+test("a slow command writes its rows while it runs", async () => {
+  const { writes, fiber } = live(`exec sh -c "echo one; sleep 0.6; echo two"`)
+  expect(await waitUntil(() => writes.length > 0)).toBe(true)
+  expect(writes).toEqual(["source  line\nstdout  one\n"])
+  expect(await Effect.runPromise(Fiber.join(fiber))).toBe("")
+  expect(writes).toEqual(["source  line\nstdout  one\n", "stdout  two\n"])
+
+  const text = live(`exec sh -c "echo one; sleep 0.6; echo two" | select line | text`)
+  expect(await Effect.runPromise(Fiber.join(text.fiber))).toBe("")
+  expect(text.writes.join("")).toBe("one\ntwo\n")
+})
+
+test("rows written live stay after an interrupt", async () => {
+  const { writes, fiber } = live(`exec sh -c "echo first; exec sleep 60"`)
+  expect(await waitUntil(() => writes.length > 0)).toBe(true)
+  await Effect.runPromise(Fiber.interrupt(fiber))
+  expect(writes).toEqual(["source  line\nstdout  first\n"])
+})
+
+test("JSON waits for the last row", async () => {
+  const { writes, fiber } = live(`exec sh -c "echo one; sleep 0.4; echo two" | select line | json`)
+  expect(JSON.parse(await Effect.runPromise(Fiber.join(fiber)))).toEqual([{ line: "one" }, { line: "two" }])
+  expect(writes).toEqual([])
+})
+
 test("closing the scope sends SIGTERM, and SIGKILL to a process that ignores it", async () => {
   const program = (script: string) => Effect.gen(function* () {
     const manager = yield* ProcessManager

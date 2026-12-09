@@ -1,17 +1,17 @@
-import { Cause, Effect, Exit, Fiber, Layer, Option, Predicate, Schema, Stream } from "effect"
+import { Cause, Duration, Effect, Exit, Fiber, Layer, Option, Predicate, Schema, Stream } from "effect"
 import { createReadStream, openSync } from "node:fs"
 import { readlink } from "node:fs/promises"
 import { createInterface } from "node:readline"
 import { isatty, ReadStream } from "node:tty"
-import { type AnyCommand, type Registry, usage } from "./command"
+import { type AnyCommand, isStreaming, type Registry, usage } from "./command"
 
 export { InputError }
 import { commands } from "./commands"
 import { InputError } from "./errors"
 import { Jobs } from "./jobs"
 import { Procfs } from "./procfs"
-import { apply, elementOf, plan } from "./pipeline"
-import { renderJson, renderRows, renderText } from "./render"
+import { apply, elementOf, plan, type Row } from "./pipeline"
+import { liveRows, renderJson, renderRows, renderText } from "./render"
 import { currentDirectory, sessionLayer } from "./session"
 
 
@@ -90,15 +90,59 @@ export const toInput = (command: AnyCommand, words: ReadonlyArray<string>) => Ef
   return fields
 })
 
+export interface ExecuteOptions {
+  /**
+   * Where a command that runs longer than `liveAfter` writes its rows as
+   * they arrive. Without it, as for background jobs, rows are collected and
+   * rendered when the command ends.
+   */
+  readonly write?: (text: string) => void
+}
+
+/** How long a command runs before the shell prints its rows as they arrive. */
+export const liveAfter = Duration.millis(250)
+
+/**
+ * Collects rows and renders them when the stream ends. With a writer, a
+ * stream still running after liveAfter goes live: the rows so far and every
+ * later row are written as they come, so an endless command such as
+ * `exec helper count` shows its output and keeps it after Ctrl+C. The result
+ * is then empty, since everything was written.
+ */
+const renderStream = <E, R, E2>(
+  rows: Stream.Stream<Row, E, R>,
+  render: (rows: ReadonlyArray<Row>) => Effect.Effect<string, E2>,
+  live: (seen: ReadonlyArray<Row>) => ((row: Row) => string) | undefined,
+  write: ((text: string) => void) | undefined
+) => Effect.gen(function* () {
+  const buffered: Array<Row> = []
+  let renderRow: ((row: Row) => string) | undefined
+  // The writer and the stream's own handler run synchronously, so a row is
+  // either still buffered when the writer flushes, or written live.
+  const timer = write === undefined ? undefined : yield* Effect.forkChild(Effect.sleep(liveAfter).pipe(
+    Effect.andThen(Effect.sync(() => {
+      renderRow = live(buffered)
+      if (renderRow) write(buffered.map(renderRow).join(""))
+    }))
+  ))
+  yield* Stream.runForEach(rows, row => Effect.sync(() => {
+    if (renderRow) write!(renderRow(row))
+    else buffered.push(row)
+  }))
+  // Stop the timer before rendering, so the rows are not written twice.
+  if (timer) yield* Fiber.interrupt(timer)
+  return renderRow ? "" : yield* render(buffered)
+})
+
 /**
  * Parses one line, runs the command or pipeline through the registry and
  * renders its result. The line is the root span of its trace: the command
  * and each stage are spans under it.
  */
-export const execute = <C extends AnyCommand>(registry: Registry<C>, line: string) =>
-  line.trim() === "" ? Effect.succeed("") : executeLine(registry, line).pipe(Effect.withSpan(line.trim()))
+export const execute = <C extends AnyCommand>(registry: Registry<C>, line: string, options: ExecuteOptions = {}) =>
+  line.trim() === "" ? Effect.succeed("") : executeLine(registry, line, options).pipe(Effect.withSpan(line.trim()))
 
-const executeLine = <C extends AnyCommand>(registry: Registry<C>, line: string) => Effect.gen(function* () {
+const executeLine = <C extends AnyCommand>(registry: Registry<C>, line: string, { write }: ExecuteOptions) => Effect.gen(function* () {
   const [[name, ...args] = [], ...stages] = yield* words(line)
   if (!name) {
     if (stages.length > 0) return yield* new InputError({ command: "", message: "A pipeline must start with a command" })
@@ -111,11 +155,26 @@ const executeLine = <C extends AnyCommand>(registry: Registry<C>, line: string) 
   const run = Option.getOrThrow(registry.invoke(name, input)).pipe(
     Effect.catchIf(Schema.isSchemaError, invalidInput(command.value))
   )
-  if (stages.length === 0) return renderText(yield* run)
+  const element = elementOf(command.value.output.ast)
+  const source = () => Option.getOrThrow(registry.invokeStream(name, input)).pipe(
+    Stream.filter(Predicate.isObject),
+    Stream.mapError(error => Schema.isSchemaError(error) ? invalidInput(command.value)(error) : error)
+  )
+  if (stages.length === 0) {
+    // A streaming command's records can print while it runs, as a table
+    // like renderText's, which does not right-align numbers.
+    if (write === undefined || !isStreaming(command.value) || Option.isNone(element)) return renderText(yield* run)
+    const records = element.value
+    return yield* renderStream(
+      source(),
+      rows => Effect.succeed(renderText(rows)),
+      seen => liveRows("table", records, seen, { alignNumbers: false }),
+      write
+    )
+  }
 
   // Plan every stage before the command runs.
   const isJsonOnly = stages.length === 1 && stages[0]!.length === 1 && stages[0]![0] === "json"
-  const element = elementOf(command.value.output.ast)
   if (Option.isNone(element)) {
     if (isJsonOnly) return yield* renderJson(command.value.output, yield* run)
     return yield* new InputError({ command: name, message: "returns no records, so the only stage it supports is json" })
@@ -123,12 +182,13 @@ const executeLine = <C extends AnyCommand>(registry: Registry<C>, line: string) 
   const planned = yield* plan(element.value, stages)
   // A lone json stage keeps the command's own output shape, such as a single record.
   if (planned.renderOnly && planned.format === "json") return yield* renderJson(command.value.output, yield* run)
-  const source = Option.getOrThrow(registry.invokeStream(name, input)).pipe(Stream.filter(Predicate.isObject))
   const root = Option.getOrUndefined(yield* Effect.option(Effect.currentSpan))
-  const rows = yield* Stream.runCollect(apply(planned, source, root)).pipe(
-    Effect.catchIf(Schema.isSchemaError, invalidInput(command.value))
+  return yield* renderStream(
+    apply(planned, source(), root),
+    rows => renderRows(planned.format, planned.element, rows).pipe(Effect.withSpan(planned.format)),
+    seen => liveRows(planned.format, planned.element, seen, { alignNumbers: true }),
+    write
   )
-  return yield* renderRows(planned.format, planned.element, rows).pipe(Effect.withSpan(planned.format))
 })
 
 const errorText = (error: unknown) =>
@@ -222,7 +282,7 @@ const session = (open: () => NodeJS.ReadableStream) => Effect.scoped(Effect.gen(
       continue
     }
 
-    const fiber = yield* Effect.forkChild(execute(commands, line))
+    const fiber = yield* Effect.forkChild(execute(commands, line, { write: text => process.stdout.write(text) }))
     foreground = fiber
     const exit = yield* Fiber.await(fiber)
     foreground = undefined
