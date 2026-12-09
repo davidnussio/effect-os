@@ -10,6 +10,9 @@
 #   DEMO_PAUSE=2       seconds to pause after each command's output
 #   DEMO_TYPING=0.06   average seconds between keystrokes
 #   DEMO_END=shell     hand over the prompt at the end instead of powering off
+#
+# Once the recording is rendered to build/video/demo.mp4 (agg with
+# --idle-time-limit 3), scripts/demo-music.ts adds music that follows it.
 cd [file join [file dirname [info script]] ..]
 
 proc setting {name fallback} {
