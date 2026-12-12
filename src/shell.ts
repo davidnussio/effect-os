@@ -240,7 +240,11 @@ const renderLine = <C extends AnyCommand>(registry: Registry<C>, segments: strin
   const isJsonOnly = stages.length === 1 && stages[0]!.length === 1 && stages[0]![0] === "json"
   if (Option.isNone(element)) {
     if (isJsonOnly) return yield* renderJson(command.value.output, yield* run)
-    return yield* new InputError({ command: name, message: "returns no records, so the only stage it supports is json" })
+    // Text is the one output a stage can turn into records, so say how.
+    const message = command.value.output === Schema.String
+      ? `returns text, not records. Decode it first: ${name} … | from-json | ${stages.map(stage => stage.join(" ")).join(" | ")}`
+      : "returns no records, so the only stage it supports is json"
+    return yield* new InputError({ command: name, message })
   }
   const planned = yield* plan(element.value, stages)
   // A lone json stage keeps the command's own output shape, such as a single record.

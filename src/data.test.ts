@@ -110,6 +110,25 @@ test("from-json executes the text source only once when discovering the schema",
   expect(calls).toBe(1)
 })
 
+test("a record stage after a text source points to from-json and does not run the source", async () => {
+  let calls = 0
+  const request = Command.make({
+    name: "request", description: "", input: Command.NoInput, output: Schema.String, error: Schema.Never,
+    execute: () => Effect.sync(() => `${++calls}`)
+  })
+  const nothing = Command.make({
+    name: "nothing", description: "", input: Command.NoInput, output: Schema.Void, error: Schema.Never,
+    execute: () => Effect.void
+  })
+  const fail = (line: string) => Effect.runPromise(Effect.flip(execute(Command.registry(request, nothing), line)).pipe(
+    Effect.provide(Session.layer("/"))
+  ))
+  expect((await fail("request | take 1 | select id")).message)
+    .toBe("returns text, not records. Decode it first: request … | from-json | take 1 | select id")
+  expect(calls).toBe(0)
+  expect((await fail("nothing | take 1")).message).toBe("returns no records, so the only stage it supports is json")
+})
+
 test("shell round-trips dynamic rows through save and from-json", async () => {
   const root = await mkdtemp(join(tmpdir(), "effectos-rows-"))
   const layer = Layer.merge(sessionLayer(root, root), Procfs.layer())
