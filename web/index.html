@@ -16,7 +16,7 @@
   <aside class="advice" aria-labelledby="advice-title">
     <div>
       <h2 id="advice-title">Better in a terminal</h2>
-      <p>This page emulates the CPU in your browser, so it is slow and has no network. To try everything without those limits, run EffectOS in QEMU on an Apple Silicon Mac with Bun 1.4.5 and QEMU installed. The <a href="https://github.com/davidnussio/effect-os/blob/main/docs/TOUR.md">guided tour</a> (in Italian) shows what to do at the prompt.</p>
+      <p>This page emulates the CPU in your browser, so it is slow. Networking stays inside the guest. To try everything without those limits, run EffectOS in QEMU on an Apple Silicon Mac with Bun 1.4.5 and QEMU installed. The <a href="https://github.com/davidnussio/effect-os/blob/main/docs/TOUR.md">guided tour</a> (in Italian) shows what to do at the prompt.</p>
     </div>
     <pre><code>git clone https://github.com/davidnussio/effect-os.git
 cd effect-os
@@ -48,12 +48,32 @@ cd effect-os
       <h2 id="try-title">Things to try</h2>
       <p>Choose a command to run it at the prompt, or type your own. <code>help</code> lists them all.</p>
       <div class="groups">
+        <div class="group" style="--tone: var(--green)">
+          <h3>Playground</h3>
+          <p>Try a mission or explore your home. Files live in RAM.</p>
+          <ul>
+            <li><button class="cmd" data-cmd="tour">tour</button></li>
+            <li><button class="cmd" data-cmd="tree ~">tree ~</button></li>
+            <li><button class="cmd" data-cmd="edit ~/documents/todo.txt">edit ~/documents/todo.txt</button></li>
+            <li><button class="cmd" data-cmd="snake">snake</button></li>
+          </ul>
+        </div>
+        <div class="group" style="--tone: var(--amber)">
+          <h3>Local web server</h3>
+          <p>Run these in order. Use jobs to find the server number, then kill %1 if it is the first job.</p>
+          <ul>
+            <li><button class="cmd" data-cmd="cd ~/website">cd ~/website</button></li>
+            <li><button class="cmd" data-cmd="serve 8080 &amp;">serve 8080 &amp;</button></li>
+            <li><button class="cmd" data-cmd="curl http://localhost:8080">curl http://localhost:8080</button></li>
+            <li><button class="cmd" data-cmd="cd">cd</button></li>
+          </ul>
+        </div>
         <div class="group" style="--tone: var(--violet)">
-          <h3>Data, not text</h3>
-          <p>Every command returns records; the pipe passes them on.</p>
+          <h3>Typed data</h3>
+          <p>Use the fields in each record to filter or group rows.</p>
           <ul>
             <li><button class="cmd" data-cmd="help">help</button></li>
-            <li><button class="cmd" data-cmd="ls / | json">ls / | json</button></li>
+            <li><button class="cmd" data-cmd="open ~/data/users.json | group-by city">open ~/data/users.json | group-by city</button></li>
             <li><button class="cmd" data-cmd="ps | filter pid &lt; 3">ps | filter pid &lt; 3</button></li>
             <li><button class="cmd" data-cmd="ls /lib | filter type = file | sort size desc | select name size">ls /lib | filter type = file | sort size desc | select name size</button></li>
           </ul>
@@ -99,7 +119,7 @@ cd effect-os
       </div>
       <div>
         <h2>It is slower here</h2>
-        <p>The CPU is emulated, so booting takes about half a minute and commands take longer than on hardware. The guest has no network.</p>
+        <p>The CPU is emulated, so booting takes about half a minute and commands take longer than on hardware. The guest can serve and fetch files on localhost. It cannot access the Internet. Reloading discards all changes.</p>
       </div>
     </section>
   </main>
@@ -168,6 +188,11 @@ cd effect-os
   xterm.loadAddon(master)
   Module.pty = slave
 
+  // A pasted command would edit the current document in a full-screen app.
+  xterm.buffer.onBufferChange(buffer => {
+    for (const button of buttons) button.disabled = buffer.type === "alternate" && !button.dataset.key
+  })
+
   // The buttons type at the prompt, as the keyboard would.
   buttons.forEach(button => {
     button.disabled = true
@@ -193,7 +218,7 @@ cd effect-os
       stage = 3
       setStage(2, "Linux is booting")
     }
-    if (text.includes("effect:/ #")) {
+    if (text.includes("effect:~ #")) {
       clearInterval(watch)
       setStage(4, `Ready in ${((performance.now() - started) / 1000).toFixed(0)} s. Type at the prompt.`)
       machine.dataset.state = "ready"

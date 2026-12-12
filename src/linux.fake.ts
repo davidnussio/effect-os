@@ -23,6 +23,7 @@ export const fakeLinux = (overrides: Partial<LinuxShape> = {}) => Linux.of({
   reapAdopted: Effect.void,
   childrenPending: Effect.succeed(false),
   stopChildren: () => Effect.void,
+  reboot: Effect.void,
   poweroff: Effect.void,
   ...overrides
 })

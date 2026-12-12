@@ -1,5 +1,5 @@
 import { Clock, Context, Effect, Layer, Schema } from "effect"
-import { readdir, readFile } from "node:fs/promises"
+import { lstat, readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { attempt, FileSystemError } from "./errors"
 import { Linux, ProcessError } from "./linux"
@@ -75,13 +75,19 @@ const waitFor = (path: string, timeoutMillis: number) => Effect.gen(function* ()
 export const networkLayer = (sysfs = "/sys", waitMillis = 2000) => Layer.effect(Network, Effect.gen(function* () {
   const linux = yield* Linux
   const settings = (yield* Settings).values.network
-  const { release } = yield* linux.uname
-  for (const module of networkModules) {
-    yield* linux.loadModule(`/lib/modules/${release}/kernel/${module}.ko`)
+  // The browser launcher explicitly requests "lo" only. In that mode the
+  // default gateway and eth0 address in effectos.conf do not apply.
+  const name = settings.interface === "lo" ? "" : settings.interface
+  if (name !== "") {
+    const { release } = yield* linux.uname
+    for (const module of networkModules) {
+      yield* linux.loadModule(`/lib/modules/${release}/kernel/${module}.ko`)
+    }
   }
   yield* linux.setLink("lo", true)
+  // A browser guest has no NIC. The local demo server still needs IPv4.
+  if ((yield* linux.ipv4("lo")) === null) yield* linux.setIpv4("lo", "127.0.0.1", 8)
 
-  const name = settings.interface
   if (name !== "") {
     if (!(yield* waitFor(join(sysfs, "class/net", name), waitMillis))) {
       return yield* new NetworkError({ message: `interface ${name} did not appear` })
@@ -107,3 +113,95 @@ export const networkLayer = (sysfs = "/sys", waitMillis = 2000) => Layer.effect(
     })
   })
 }))
+
+const networkFailure = (action: string) => (error: unknown) =>
+  new NetworkError({ message: `${action}: ${error instanceof Error ? error.message : String(error)}` })
+
+const within = (action: string, duration: number) => Effect.timeoutOrElse({
+  duration, orElse: () => Effect.fail(new NetworkError({ message: `${action}: timed out` }))
+})
+
+// The console buffers text results. Bound both decoded HTTP payloads and
+// files served from the guest, whose RAM is also its filesystem.
+const maxBytes = 4 * 1024 * 1024
+
+const getText = async (url: string, signal: AbortSignal) => {
+  if (typeof fetch !== "function") throw new Error("HTTP requires the Bun runtime")
+  if (!/^https?:\/\//i.test(url)) throw new Error("expected an http:// or https:// URL")
+  const response = await fetch(url, { signal })
+  if (!response.body) return ""
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let text = ""
+  let bytes = 0
+  while (true) {
+    const chunk = await reader.read()
+    if (chunk.done) break
+    bytes += chunk.value.length
+    if (bytes > maxBytes) {
+      await reader.cancel()
+      throw new Error("response exceeds 4 MiB")
+    }
+    text += decoder.decode(chunk.value, { stream: true })
+  }
+  return text + decoder.decode()
+}
+
+const staticSite = (directory: string) => async (request: Request) => {
+  if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405 })
+  const missing = () => new Response("Not found", { status: 404 })
+  try {
+    const path = decodeURIComponent(new URL(request.url).pathname)
+    const parts = (path.endsWith("/") ? path + "index.html" : path).split("/").filter(Boolean)
+    let file = directory
+    let info
+    for (const part of parts) {
+      if (part.startsWith(".") || part.includes("\0")) return missing()
+      file = join(file, part)
+      info = await lstat(file)
+      if (info.isSymbolicLink()) return missing()
+    }
+    if (!info?.isFile()) return missing()
+    if (info.size > maxBytes) return new Response(null, { status: 413 })
+    const data = Bun.file(file)
+    return new Response(request.method === "HEAD" ? null : data, {
+      headers: { "Content-Type": data.type || "application/octet-stream", "Content-Length": String(info.size) }
+    })
+  } catch {
+    return missing()
+  }
+}
+
+// Keep runtime-specific operations separate from the command contracts.
+// A replacement runtime can override this service without changing commands.
+export const NetworkTools = Context.Reference("effect-os/NetworkTools", {
+  defaultValue: () => ({
+    lookup: (host: string, family: 0 | 4 = 0) => Effect.tryPromise({
+      try: async () => {
+        if (!host.trim()) throw new Error("expected a hostname")
+        if (host === "localhost") return [{ address: "127.0.0.1", family: 4 }]
+        if (family === 4 && ipv4Pattern.test(`${host}/32`) && host.split(".").every(n => Number(n) <= 255)) {
+          return [{ address: host, family: 4 }]
+        }
+        if (!Bun.dns) throw new Error("DNS requires the Bun runtime")
+        return await Bun.dns.lookup(host, { family })
+      },
+      catch: networkFailure(host)
+    }).pipe(within(host, 5000)),
+    get: (url: string) => Effect.tryPromise({
+      try: signal => getText(url, signal),
+      catch: networkFailure("curl")
+    }).pipe(within("curl", 15000)),
+    serve: (directory: string, port: number) => Effect.acquireUseRelease(
+      Effect.try({
+        try: () => {
+          if (!Bun.serve) throw new Error("HTTP requires the Bun runtime")
+          return Bun.serve({ hostname: "127.0.0.1", port, fetch: staticSite(directory), development: false })
+        },
+        catch: networkFailure("serve")
+      }),
+      () => Effect.never,
+      server => Effect.tryPromise({ try: () => server.stop(true), catch: networkFailure("serve") })
+    )
+  })
+})

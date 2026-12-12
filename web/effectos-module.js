@@ -1,5 +1,5 @@
 // Emscripten module settings for qemu-system-aarch64: the same machine as
-// boot.sh, emulated without hardware acceleration and without a network.
+// boot.sh, emulated without hardware acceleration and with only loopback networking.
 const image = new URL("./image/", document.baseURI).href
 
 globalThis.Module = globalThis.Module ?? {}
@@ -11,10 +11,9 @@ Module.arguments = [
   "-m", "512M",
   "-nic", "none",
   "-nographic",
-  "-no-reboot",
   "-kernel", "/pack/vmlinuz-virt",
   "-initrd", "/pack/initramfs.cpio.gz",
-  "-append", "earlycon=pl011,0x9000000 console=ttyAMA0 rdinit=/init"
+  "-append", "earlycon=pl011,0x9000000 console=ttyAMA0 rdinit=/init hostname=effectos effectos.network.interface=lo"
 ]
 Module.locateFile = path => image + path
 Module.mainScriptUrlOrBlob = image + "out.js"

@@ -30,7 +30,7 @@ test("the registry keeps each command's input and result types", () => {
   // @ts-expect-error pid returns a record, not a string
   const pid: Effect.Effect<string> = commands.run("pid", {})
   // @ts-expect-error there is no such command
-  commands.run("rm", {})
+  commands.run("bogus", {})
   expect([pwd, ls, pid]).toHaveLength(3)
 })
 
@@ -115,12 +115,14 @@ test("run reports the exit status and starts in the session directory", async ()
 
 test("help lists every command with its synopsis", async () => {
   const entries = await inSession(commands.run("help", {}))
-  expect(entries.map(entry => entry.usage)).toEqual([
+  expect(entries.map(entry => entry.name)).toEqual(commands.commands.map(c => c.name))
+  expect(entries.map(entry => entry.usage)).toEqual(expect.arrayContaining([
     "ls <path>", "cd <path>", "cat <path>", "pwd",
     "ps", "fibers", "free", "uptime", "uname", "mount <type> <target>", "ip", "services", "logs", "traces", "metrics", "config",
     "pid", "run <argv...>", "exec <argv...>", "jobs", "fg <job>", "kill <target> <signal>",
-    "schedules", "schedule <name> <when> <command...>", "unschedule <name>", "help", "poweroff"
-  ])
+    "schedules", "schedule <name> <when> <command...>", "unschedule <name>", "help <command>", "poweroff",
+    "edit <path>", "open <path>", "curl <url>", "tour <mission>", "reboot"
+  ]))
 })
 
 test("text rendering", () => {

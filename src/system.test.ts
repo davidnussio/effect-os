@@ -130,7 +130,7 @@ test("poweroff asks init through the Power service", async () => {
   expect(outside.message).toBe("poweroff is only available in PID 1")
 
   let requested = false
-  const power = Layer.succeed(Power, Power.of({ poweroff: Effect.sync(() => { requested = true }).pipe(Effect.andThen(Effect.interrupt)) }))
+  const power = Layer.succeed(Power, Power.of({ reboot: Effect.never, poweroff: Effect.sync(() => { requested = true }).pipe(Effect.andThen(Effect.interrupt)) }))
   const exit = await Effect.runPromise(Effect.exit(commands.run("poweroff", {}).pipe(Effect.provide(power))))
   expect(requested).toBe(true)
   expect(Exit.isFailure(exit)).toBe(true)

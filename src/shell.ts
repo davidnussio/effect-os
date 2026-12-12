@@ -1,18 +1,25 @@
 import { Cause, Duration, Effect, Exit, Fiber, Layer, Option, Predicate, Schema, Stream } from "effect"
 import { createReadStream, openSync } from "node:fs"
 import { readlink } from "node:fs/promises"
+import { PassThrough } from "node:stream"
 import { createInterface } from "node:readline"
 import { isatty, ReadStream } from "node:tty"
 import { type AnyCommand, isStreaming, type Registry, usage } from "./command"
 
 export { InputError }
 import { commands } from "./commands"
+import { inferElement, isRows, parseJson } from "./commands/data"
 import { InputError } from "./errors"
 import { Jobs } from "./jobs"
 import { Procfs } from "./procfs"
 import { apply, elementOf, plan, type Row } from "./pipeline"
 import { liveRows, renderJson, renderRows, renderText } from "./render"
-import { currentDirectory, sessionLayer } from "./session"
+import { home } from "./playground"
+import { complete } from "./completion"
+import { checkMission } from "./commands/tour"
+import { fastfetch } from "./commands/utilities"
+import { consoleTerminal, Terminal } from "./terminal"
+import { currentDirectory, Session, sessionLayer } from "./session"
 
 
 // Schema issues name the input field. Show them with the command's synopsis.
@@ -42,7 +49,10 @@ export const parseLine = (line: string) => Effect.gen(function* () {
     if (word !== undefined) segments.at(-1)!.push(word)
     word = undefined
   }
-  for (const char of line) {
+  let redirect: { append: boolean; path: string } | undefined
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i]!
+    const segment = segments.at(-1)!
     if (background && !/\s/.test(char)) {
       return yield* new InputError({ command: "", message: "& must end the line" })
     }
@@ -52,7 +62,15 @@ export const parseLine = (line: string) => Effect.gen(function* () {
     } else if (char === "'" || char === "\"") {
       quote = char
       word ??= ""
+    } else if (char === ">" && !(segment[0] === "filter" && segment.length === 2 && word === undefined)) {
+      if (redirect) return yield* new InputError({ command: "", message: "only one output path is allowed" })
+      finishWord()
+      const append = line[i + 1] === ">"
+      if (append) i++
+      redirect = { append, path: "" }
+      segments.push([])
     } else if (char === "|") {
+      if (redirect) return yield* new InputError({ command: "", message: "redirection must end the pipeline" })
       finishWord()
       segments.push([])
     } else if (char === "&") {
@@ -66,7 +84,12 @@ export const parseLine = (line: string) => Effect.gen(function* () {
   }
   if (quote) return yield* new InputError({ command: "", message: `Unterminated ${quote} quote` })
   finishWord()
-  return { segments, background }
+  if (redirect) {
+    const target = segments.pop()!
+    if (target.length !== 1 || !target[0]) return yield* new InputError({ command: "", message: "expected one output path" })
+    redirect.path = target[0]
+  }
+  return { segments, background, ...(redirect ? { redirect } : {}) }
 })
 
 /** The pipeline segments of a line that runs in the foreground. */
@@ -143,7 +166,32 @@ export const execute = <C extends AnyCommand>(registry: Registry<C>, line: strin
   line.trim() === "" ? Effect.succeed("") : executeLine(registry, line, options).pipe(Effect.withSpan(line.trim()))
 
 const executeLine = <C extends AnyCommand>(registry: Registry<C>, line: string, { write }: ExecuteOptions) => Effect.gen(function* () {
-  const [[name, ...args] = [], ...stages] = yield* words(line)
+  const { segments, background, redirect } = yield* parseLine(line)
+  if (background) return yield* new InputError({ command: "", message: "& starts a background job only at the shell prompt" })
+  const last = segments.at(-1)!
+  const saving = segments.length > 1 && last[0] === "save"
+  if (saving && (redirect || last.length !== 2 || !last[1])) {
+    return yield* new InputError({ command: "save", message: "usage: ... | save <path>" })
+  }
+  if (saving) segments.pop()
+  const output = redirect ?? (saving ? { path: last[1]!, append: false } : undefined)
+  const format = output?.path.split(".").pop()?.toLowerCase()
+  const explicit = segments.length > 1 && ["csv", "json", "table", "text"].includes(segments.at(-1)![0]!)
+  if (saving && !explicit && (format === "csv" || format === "json")) segments.push([format])
+  if (output && (!segments[0]?.[0] || Option.isNone(registry.lookup(segments[0][0])))) {
+    return yield* new InputError({ command: "save", message: "expected a known source command" })
+  }
+  if (!output) return yield* renderLine(registry, segments, write)
+  if (Option.isNone(registry.lookup("save"))) {
+    return yield* new InputError({ command: "save", message: "file output is unavailable" })
+  }
+  const text = yield* renderLine(registry, segments, undefined)
+  yield* Option.getOrThrow(registry.invoke("save", { ...output, text }))
+  return ""
+})
+
+const renderLine = <C extends AnyCommand>(registry: Registry<C>, segments: string[][], write: ExecuteOptions["write"]) => Effect.gen(function* () {
+  const [[name, ...args] = [], ...stages] = segments
   if (!name) {
     if (stages.length > 0) return yield* new InputError({ command: "", message: "A pipeline must start with a command" })
     return ""
@@ -155,6 +203,21 @@ const executeLine = <C extends AnyCommand>(registry: Registry<C>, line: string, 
   const run = Option.getOrThrow(registry.invoke(name, input)).pipe(
     Effect.catchIf(Schema.isSchemaError, invalidInput(command.value))
   )
+  // Only these sources discover their fields at runtime. Decode once before
+  // planning and never repeat a request or a file read for the renderer.
+  const decode = stages[0]?.[0] === "from-json"
+  if (name === "open" || decode) {
+    if (decode && (stages[0]!.length !== 1 || command.value.output !== Schema.String)) {
+      return yield* new InputError({ command: "from-json", message: "expected a text source and no arguments" })
+    }
+    const value = yield* run
+    const rows = typeof value === "string" && decode ? yield* parseJson(value) : value
+    if (!isRows(rows)) return yield* new InputError({ command: name, message: "expected rows" })
+    const planned = yield* plan(inferElement(rows), decode ? stages.slice(1) : stages)
+    const root = Option.getOrUndefined(yield* Effect.option(Effect.currentSpan))
+    const result = yield* Stream.runCollect(apply(planned, Stream.fromIterable(rows), root))
+    return yield* renderRows(planned.format, planned.element, result).pipe(Effect.withSpan(planned.format))
+  }
   const element = elementOf(command.value.output.ast)
   const source = () => Option.getOrThrow(registry.invokeStream(name, input)).pipe(
     Stream.filter(Predicate.isObject),
@@ -206,29 +269,59 @@ const session = (open: () => NodeJS.ReadableStream) => Effect.scoped(Effect.gen(
       if (!isTerminal(input) && "destroy" in input && typeof input.destroy === "function") input.destroy()
     })
   )
-  // On a terminal, readline edits lines in raw mode and reports Ctrl+C as
-  // an event. Raw mode also keeps the kernel from turning Ctrl+C into a
-  // signal, so the key reaches the shell instead of a process group.
   const terminal = isTerminal(input)
-  const reader = yield* Effect.acquireRelease(
-    Effect.sync(() => createInterface({ input, output: process.stdout, terminal })),
-    reader => Effect.sync(() => reader.close())
-  )
+  const state = yield* Session
   const jobs = yield* Jobs
-
-  // Ctrl+C interrupts the foreground command's fiber, never init.
+  let cwd = yield* currentDirectory
   let foreground: Fiber.Fiber<string, unknown> | undefined
-  reader.on("SIGINT", () => {
+  const interrupt = () => {
     if (foreground) Effect.runFork(Fiber.interrupt(foreground))
     else {
       process.stdout.write("^C\n")
       reader.prompt()
     }
-  })
+  }
+  const screen = consoleTerminal(line => execute(commands, line).pipe(
+    Effect.mapError(error => new InputError({ command: "watch", message: describe(error) }))
+  ), interrupt)
+  // Readline must not interpret application keystrokes or echo them. A
+  // private stream receives input only while no application owns the TTY.
+  const proxy = new PassThrough()
+  if (terminal && input instanceof ReadStream) {
+    const route = (data: Buffer) => screen.route(data, () => {
+      // Readline treats a Tab in a multi-byte chunk as pasted whitespace.
+      // Serial terminals can coalesce keystrokes, especially under emulation.
+      let start = 0
+      for (let i = data.indexOf(9); i >= 0; i = data.indexOf(9, start)) {
+        if (i > start) proxy.write(data.subarray(start, i))
+        proxy.write(data.subarray(i, i+1))
+        start = i + 1
+      }
+      if (start < data.length) proxy.write(data.subarray(start))
+    })
+    yield* Effect.acquireRelease(Effect.sync(() => {
+      input.setRawMode(true)
+      input.on("data", route)
+    }), () => Effect.sync(() => {
+      input.off("data", route)
+      input.pause()
+      input.setRawMode(false)
+      proxy.destroy()
+    }))
+    input.resume()
+  }
+  const reader = yield* Effect.acquireRelease(
+    Effect.sync(() => createInterface({
+      input: terminal && input instanceof ReadStream ? proxy : input, output: process.stdout, terminal,
+      completer: (line: string) => complete(line, cwd, state.home)
+    })),
+    reader => Effect.sync(() => reader.close())
+  )
+  reader.on("SIGINT", interrupt)
 
   const lines = reader[Symbol.asyncIterator]()
 
-  yield* print("\nWelcome to EffectOS v0.6-dev\n")
+  yield* print("\nWelcome to EffectOS v0.6.1-dev\n")
   yield* print(`Bun ${Bun.version}\n`)
   yield* print(`PID: ${process.pid}\n`)
   if (process.pid === 1) {
@@ -237,11 +330,19 @@ const session = (open: () => NodeJS.ReadableStream) => Effect.scoped(Effect.gen(
       Effect.catch(error => print(`Could not read /proc/1/exe: ${describe(error)}\n`))
     )
   }
+  if (terminal) {
+    yield* print("\n" + (yield* fastfetch.execute({})) + "\n\n")
+    yield* print("Try tour, tree or help. Tab completes paths and fields. Changes live in RAM.\n")
+  }
   yield* print("\n")
+  let failed = false
 
   while (true) {
     for (const job of yield* jobs.finished) yield* print(`[${job.job}] ${job.status}  ${job.command}\n`)
-    const prompt = `effect:${yield* currentDirectory} # `
+    cwd = yield* currentDirectory
+    const dir = cwd === state.home || cwd.startsWith(state.home + "/") ? "~" + cwd.slice(state.home.length) : cwd
+    const marker = failed ? "\x1b[91m! " : "\x1b[96m"
+    const prompt = `${terminal ? marker : ""}effect:${dir} # ${terminal ? "\x1b[0m" : ""}`
     if (terminal) {
       yield* Effect.sync(() => {
         reader.setPrompt(prompt)
@@ -258,7 +359,13 @@ const session = (open: () => NodeJS.ReadableStream) => Effect.scoped(Effect.gen(
       break
     }
 
-    const line = next.value.trim()
+    const typed = next.value.trim()
+    const line = state.tour.active === 0 && /^[1-8]$/.test(typed) ? "tour " + typed : typed
+    if (line) {
+      state.history.push(line)
+      if (state.history.length > 200) state.history.shift()
+    }
+    failed = false
     if (line === "exit") {
       if (process.pid !== 1) break
 
@@ -268,6 +375,7 @@ const session = (open: () => NodeJS.ReadableStream) => Effect.scoped(Effect.gen(
 
     const parsed = yield* Effect.result(parseLine(line))
     if (parsed._tag === "Failure") {
+      failed = true
       yield* print(errorText(parsed.failure))
       continue
     }
@@ -278,23 +386,33 @@ const session = (open: () => NodeJS.ReadableStream) => Effect.scoped(Effect.gen(
         continue
       }
       const job = yield* jobs.start(command, execute(commands, command))
+      if (state.tour.active === 6 && parsed.success.segments[0]?.[0] === "sleep") {
+        state.tour.job = job.job
+        state.tour.inspected = false
+      }
       yield* print(`[${job.job}] ${job.fiber}\n`)
       continue
     }
 
-    const fiber = yield* Effect.forkChild(execute(commands, line, { write: text => process.stdout.write(text) }))
+    let live = ""
+    const program = execute(commands, line, { write: text => {
+      if (state.tour.active && live.length < 16384) live += text
+      process.stdout.write(text)
+    } })
+    const fiber = yield* Effect.forkChild(terminal ? program.pipe(Effect.provideService(Terminal, screen.service)) : program)
     foreground = fiber
     const exit = yield* Fiber.await(fiber)
     foreground = undefined
+    failed = Exit.isFailure(exit) || exit.value.startsWith("Unknown command:")
     yield* print(Exit.isSuccess(exit)
-      ? exit.value
+      ? exit.value + checkMission(state.tour, parsed.success.segments, live + exit.value)
       : Cause.hasInterruptsOnly(exit.cause) ? "^C\n" : errorText(Cause.squash(exit.cause)))
   }
 }))
 
 /** Runs one shell session until the input ends. Each session has its own cwd and jobs. */
 export const shell = (open: () => NodeJS.ReadableStream) =>
-  session(open).pipe(Effect.provide(Layer.merge(sessionLayer(process.cwd()), Procfs.layer())))
+  session(open).pipe(Effect.provide(Layer.merge(sessionLayer(process.pid === 1 ? home : process.cwd(), process.pid === 1 ? home : process.env.HOME ?? process.cwd()), Procfs.layer())))
 
 /** Runs one line outside any session, for the scheduler: its own cwd (/), process manager and jobs. */
 export const runCommand = (line: string) =>

@@ -9,6 +9,7 @@
 cd [file join [file dirname [info script]] ..]
 set mode [expr {$argv eq "" ? "release" : $argv}]
 array set transcripts {
+  playground build/playground.log
   release build/smoke.log
   supervision build/supervision.log
   failed-mount build/mount-failure.log
@@ -74,11 +75,11 @@ proc expect_poweroff {} {
   if {[lrange $status 2 end] ne {0 0}} { fail "QEMU exited unexpectedly: $status" }
 }
 
-set root "effect:/ # "
+set root "effect:~ # "
 
 proc release_checks {} {
   global root
-  need "Welcome to EffectOS v0.6-dev"
+  need "Welcome to EffectOS v0.6.1-dev"
   need "Bun 1.4.5\r"
   need "PID: 1\r"
   need "/proc/1/exe -> /init\r"
@@ -89,6 +90,7 @@ proc release_checks {} {
   command "cd /proc" $procdir
   command "pwd" $procdir "/proc\r"
   command "cat /proc/sys/kernel/osrelease" $procdir "7.3.7-1-virt\r"
+  set root "effect:/ # "
   command "cd /" $root
   command "ls /" $root "\ninit  /init  file  "
   command "cat /proc/mounts" $root "proc /proc proc " "sysfs /sys sysfs " "devtmpfs /dev devtmpfs "
@@ -117,7 +119,7 @@ proc release_checks {} {
   command "mount | filter type = tmpfs | select target | text" $root "\n/root\r"
   command "ps | filter rss > 1MB" $root {filter: no field "rss"}
   # /init outside PID 1 is an ordinary shell that ends at the end of its input.
-  command "exec /init | filter line ~ Welcome | select line | text" $root "\nWelcome to EffectOS v0.6-dev\r"
+  command "exec /init | filter line ~ Welcome | select line | text" $root "\nWelcome to EffectOS v0.6.1-dev\r"
   command "fibers | select name owner | text" $root "\nprocesses\tservice\r" "\nshell\tservice\r"
   send -- "fibers | filter name = shell | select id | text\r"
   set shell_fiber [need_match {\n(#[0-9]+)\r}]
@@ -163,7 +165,8 @@ proc release_checks {} {
   send -- "\004"
   need "EffectOS shell: session ended"
   need "EffectOS shell: restarting"
-  need "Welcome to EffectOS v0.6-dev"
+  set root "effect:~ # "
+  need "Welcome to EffectOS v0.6.1-dev"
   need $root
   command "pid" $root "pid: 1\r"
   command "logs | filter service = shell | select level message | text" $root "\nInfo\tsession ended\r" "\nInfo\trestarting\r"
@@ -267,7 +270,102 @@ proc failed_mount_checks {} {
   expect_poweroff
 }
 
+proc playground_checks {} {
+  global root
+  set site "effect:~/website # "
+  # fastfetch greets the console with values read from the running guest.
+  need "root@effectos"
+  need "EffectOS 0.6.1-dev\r"
+  need "Linux 7.3.7-1-virt\r"
+  need "TypeScript + Effect\r"
+  need_match {Services  \x1b\[0m([0-9]+) running}
+  need $root
+  command "pwd" $root "/home/user\r"
+  command "hostname" $root "\neffectos\r"
+  command "whoami" $root "\nroot\r"
+  command "help find" $root "Example: find"
+  command "which helper" $root "/bin/helper\r"
+  command "tour" $root "Enter a number"
+  command "1" $root "Mission 1"
+  send -- "cat welc"
+  sleep 0.1
+  send -- "\t"
+  sleep 0.1
+  command "" $root "Hello from the Linux guest!" "Mission 1 complete!"
+  command "tour 2" $root "Mission 2"
+  command {echo "Hello > World" > playground/note.txt} $root
+  command {echo second >> playground/note.txt} $root
+  command "cat playground/note.txt" $root "Hello > World\r" "second\r" "Mission 2 complete!"
+  command "tour 3" $root "Mission 3"
+  command "find ~ | filter type = file | sort size desc | take 3" $root "Mission 3 complete!"
+  command "tour 4" $root "Mission 4"
+  command "open ~/data/countries.csv | filter continent = Europe | count" $root "Mission 4 complete!"
+  command "open data/users.json | filter age > 30 | save playground/adults.csv" $root
+  command "open playground/adults.csv | count | text" $root "\n184\r"
+  command "ping -c 1 127.0.0.1" $root "reply"
+  command "nslookup localhost" $root "127.0.0.1"
+  command "tour 5" $root "Mission 5"
+  command "cd website" $site
+  command "serve 8080 &" $site {[1] #}
+  command "curl http://localhost:8080" $site "Hello from EffectOS!" "Mission 5 complete!"
+  command "curl http://localhost:8080/users.json | from-json | filter active = true | count | text" $site "\n8\r"
+  command "ss | filter state = LISTEN" $site "127.0.0.1:8080"
+  command "kill %1" $site
+  command "cd" $root
+  command "tour 6" $root "Mission 6"
+  command "sleep 60 &" $root {[2] #}
+  command "jobs" $root "running"
+  command "kill %2" $root "Mission 6 complete!"
+  command "tour 7" $root "Mission 7"
+  command "fibers | filter name = shell" $root "Mission 7 complete!"
+  command "tour 8" $root "Mission 8"
+  command "find ~ -name treasure.txt" $root "/home/user/.secret/treasure.txt"
+  command "cat .secret/treasure.txt" $root "Mission 8 complete!" "8/8"
+  send -- "edit playground/test.txt\r"
+  need "^S Save"
+  send -- "abc\033\[D!\023"
+  need "Saved /home/user/playground/test.txt"
+  send -- "\030"
+  need $root
+  command "cat playground/test.txt" $root "ab!c\r"
+  foreach {line marker key} {
+    less\ README.md "Arrows scroll" q
+    top "Every 2s" q
+    watch\ uptime "uptimeSeconds" q
+    snake "WASD" q
+    matrix "Matrix" "\003"
+  } {
+    send -- "$line\r"
+    need $marker
+    send -- $key
+    need $root
+  }
+  command "mkdir -p playground/a/b" $root
+  command "cp welcome.txt playground/a/b" $root
+  command "tree playground" $root "welcome.txt"
+  command "grep ERROR logs/application.log | count | text" $root "\n13\r"
+  command "head -n 1 welcome.txt | text" $root "Hello from the Linux guest!"
+  command "tail -n 1 welcome.txt | text" $root "Hello from the Linux guest!"
+  command "sha256sum welcome.txt" $root "sha256: "
+  command "base64 welcome.txt > playground/encoded" $root
+  command "base64 -d playground/encoded" $root "Hello from the Linux guest!"
+  command "df" $root "availableBytes:"
+  command "rm -r playground/a" $root
+  command "echo hi > welcome.txt" $root
+  command "reset-demo" $root "Restored"
+  command "cat welcome.txt" $root "Hello from the Linux guest!"
+  command "cat playground/test.txt" $root "ab!c\r"
+  send -- "reboot\r"
+  need "EffectOS power: rebooting"
+  need "root@effectos"
+  need $root
+  command "cat playground/test.txt" $root "ENOENT"
+  send -- "poweroff\r"
+  expect_poweroff
+}
+
 switch -- $mode {
+  playground { playground_checks }
   release { release_checks }
   supervision { supervision_checks }
   failed-mount { failed_mount_checks }

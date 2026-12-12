@@ -16,9 +16,9 @@
   globalThis.Module = {
     arguments: [
       "-M", "virt", "-cpu", q.get("cpu") ?? "cortex-a53", "-accel", "tcg,tb-size=500",
-      "-smp", q.get("smp") ?? "1", "-m", "512M", "-nic", "none", "-nographic", "-no-reboot",
+      "-smp", q.get("smp") ?? "1", "-m", "512M", "-nic", "none", "-nographic",
       "-kernel", "/pack/vmlinuz-virt", "-initrd", q.get("initrdUrl") ? "/test.cpio.gz" : "/pack/initramfs.cpio.gz",
-      "-append", q.get("append") ?? "console=ttyAMA0 rdinit=/init"
+      "-append", q.get("append") ?? "console=ttyAMA0 rdinit=/init hostname=effectos effectos.network.interface=lo"
     ],
     preRun: [m => {
       if (q.get("initrdUrl")) (m ?? Module).FS.createPreloadedFile("/", "test.cpio.gz", new URL(q.get("initrdUrl"), document.baseURI).href, true, false)

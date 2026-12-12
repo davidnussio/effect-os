@@ -153,7 +153,10 @@ export const decodeLiteral = (stage: string, field: Field, text: string): Effect
 
 export type Format = "table" | "json" | "csv" | "text"
 const formats: ReadonlyArray<Format> = ["table", "json", "csv", "text"]
-const stageNames = ["filter", "sort", "select", "take", ...formats]
+export const stageNames = [
+  "filter", "sort", "select", "take", "skip", "reverse", "unique", "count", "sum", "avg", "group-by", "describe",
+  "from-json", "save", ...formats
+]
 
 /** Every stage keeps the error and service types of its input stream. */
 type Transform = <E, R>(stream: Stream.Stream<Row, E, R>) => Stream.Stream<Row, E, R>
@@ -226,12 +229,60 @@ export const plan = Effect.fnUntraced(function* (source: Element, segments: Read
         stages.push(Stages.select<Row, string>(fields.map(field => field.name)))
         break
       }
+      case "skip":
       case "take": {
         const [count, ...extra] = args
-        if (count === undefined || !/^\d+$/.test(count) || extra.length > 0) {
-          return yield* fail(name, "usage: take <count>, with a whole number")
+        if (!count || !/^\d+$/.test(count) || !Number.isSafeInteger(Number(count)) || extra.length > 0) {
+          return yield* fail(name, `usage: ${name} <count>, with a whole number`)
         }
-        stages.push(Stages.take(Number(count)))
+        stages.push(name === "take" ? Stages.take(Number(count)) : Stages.skip(Number(count)))
+        break
+      }
+      case "unique": {
+        if (args.length > 1) return yield* fail(name, "usage: unique [field]")
+        const keys = args.length ? [(yield* lookupField(name, current, args[0])).name] : current.fields.map(f => f.name)
+        stages.push(Stages.unique(keys))
+        break
+      }
+      case "reverse":
+      case "count":
+      case "describe": {
+        if (args.length) return yield* fail(name, `${name} takes no arguments`)
+        if (name === "reverse") stages.push(Stages.reverse)
+        else if (name === "count") {
+          current = element(Schema.Struct({ count: Schema.Int }).ast)
+          stages.push(Stages.count)
+        } else {
+          const metadata = current.fields.map(field => ({
+            name: field.name,
+            type: field.kind._tag === "number" ? field.kind.unit ?? "number" : field.kind._tag,
+            nullable: field.nullable
+          }))
+          current = element(Schema.Struct({ name: Schema.String, type: Schema.String, nullable: Schema.Boolean }).ast)
+          stages.push(() => Stream.fromIterable(metadata))
+        }
+        break
+      }
+      case "group-by":
+      case "sum":
+      case "avg": {
+        if (args.length !== 1) return yield* fail(name, `usage: ${name} <field>`)
+        const field = yield* lookupField(name, current, args[0])
+        if (name === "group-by") {
+          if (field.kind._tag === "other") return yield* fail(name, `${field.name} cannot be grouped`)
+          current = element(new SchemaAST.Objects([
+            new SchemaAST.PropertySignature(field.name === "count" ? "key" : field.name, field.signature.type),
+            new SchemaAST.PropertySignature("count", Schema.Int.ast)
+          ], [], undefined))
+          stages.push(Stages.groupBy(field.name))
+        } else {
+          if (field.kind._tag !== "number") return yield* fail(name, `${field.name} must be numeric`)
+          const value = field.kind.unit ? Schema.Number.annotate({ [unitAnnotation]: field.kind.unit }) : Schema.Number
+          current = element(name === "sum"
+            ? Schema.Struct({ sum: value }).ast
+            : Schema.Struct({ avg: Schema.NullOr(value) }).ast)
+          stages.push(Stages.aggregate(name, field.name))
+        }
         break
       }
       default: {

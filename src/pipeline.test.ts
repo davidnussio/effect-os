@@ -56,7 +56,7 @@ test("stages are checked against the element schema before the command runs", as
     ["ps | select pid | filter name = x", `no field "name"; fields are pid`],
     ["ps | take few", "usage: take <count>, with a whole number"],
     ["ps | json | take 1", "must be the last stage"],
-    ["ps | grep init", "unknown stage; stages are filter, sort, select, take, table, json, csv, text"],
+    ["ps | grep init", "unknown stage; stages are filter, sort, select, take, skip, reverse, unique, count, sum, avg, group-by, describe, from-json, save, table, json, csv, text"],
     ["ps | json extra", "json takes no arguments"],
     ["mount | sort options", "options cannot be sorted"]
   ]

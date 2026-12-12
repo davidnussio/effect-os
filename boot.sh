@@ -11,8 +11,7 @@ exec qemu-system-aarch64 \
   -m 1024 \
   -kernel build/vmlinuz-virt \
   -initrd "${EFFECTOS_INITRD:-build/initramfs.cpio.gz}" \
-  -append "console=ttyAMA0 rdinit=/init quiet ${EFFECTOS_CMDLINE:-}" \
+  -append "console=ttyAMA0 rdinit=/init hostname=effectos quiet ${EFFECTOS_CMDLINE:-}" \
   -netdev user,id=net0 \
   -device virtio-net-pci,netdev=net0 \
-  -nographic \
-  -no-reboot
+  -nographic

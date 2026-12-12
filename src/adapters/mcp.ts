@@ -16,7 +16,7 @@ export interface ExposureOptions {
 
 // Capabilities whose effects a client cannot undo: a power cycle, an
 // arbitrary program or a stopped process.
-const destructiveCapabilities: ReadonlyArray<Capability> = ["power", "spawn-processes", "control-processes"]
+const destructiveCapabilities: ReadonlyArray<Capability> = ["write-files", "power", "spawn-processes", "control-processes"]
 
 export const isExposed = (command: AnyCommand, allow: ReadonlyArray<Capability>) =>
   command.capabilities.every(capability => allow.includes(capability))

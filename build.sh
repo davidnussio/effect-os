@@ -61,6 +61,13 @@ ZIG_GLOBAL_CACHE_DIR="$cache/zig" "$work/zig-aarch64-macos-0.15.2/zig" cc \
   -target aarch64-linux-musl -static -Os -s native/helper.c \
   -o "$root/bin/helper"
 
+ZIG_GLOBAL_CACHE_DIR="$cache/zig" "$work/zig-aarch64-macos-0.15.2/zig" cc \
+  -target aarch64-linux-musl -static -Os -s native/ping.c \
+  -o "$root/bin/ping4"
+printf 'nameserver 10.0.2.3\n' > "$root/etc/resolv.conf"
+printf '127.0.0.1 localhost\n' > "$root/etc/hosts"
+bun scripts/seed.ts "$root"
+
 cp -R src package.json bun.lock tsconfig.json "$work/project/"
 (
   cd "$work/project"
@@ -69,7 +76,7 @@ cp -R src package.json bun.lock tsconfig.json "$work/project/"
     --compile-executable-path="$runtime" --outfile="$root/init"
 )
 
-printf '%s\n' 'NAME="EffectOS"' 'VERSION="0.6-dev"' > "$root/etc/os-release"
+printf '%s\n' 'NAME="EffectOS"' 'VERSION="0.6.1-dev"' > "$root/etc/os-release"
 cp scripts/effectos.conf "$root/etc/effectos.conf"
 
 # mtree supplies the guest modes, symlinks and console device. Passing through

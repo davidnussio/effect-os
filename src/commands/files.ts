@@ -29,7 +29,7 @@ const fileType = (stats: Stats): FileType =>
     : "file"
 
 // Describes the link itself, not its target, like ls -l.
-const entry = (path: string, name: string) => Effect.map(attempt(path, () => lstat(path)), (stats): FileEntry => ({
+export const entry = (path: string, name: string) => Effect.map(attempt(path, () => lstat(path)), (stats): FileEntry => ({
   name,
   path,
   type: fileType(stats),
@@ -54,7 +54,7 @@ export const cd = Command.make({
   error: FileSystemError,
   arguments: { positional: ["path"] },
   capabilities: ["read-files"],
-  execute: Effect.fnUntraced(function* ({ path = "/" }) {
+  execute: Effect.fnUntraced(function* ({ path = "~" }) {
     const target = yield* resolvePath(path)
     const stats = yield* attempt(target, () => stat(target))
     if (!stats.isDirectory()) {

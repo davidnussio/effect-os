@@ -47,6 +47,12 @@ int effectos_poweroff(void) {
     return reboot(RB_POWER_OFF) == -1 ? errno : 0;
 }
 
+int effectos_reboot(void) {
+    if (getpid() != 1) return EPERM;
+    sync();
+    return reboot(RB_AUTOBOOT) == -1 ? errno : 0;
+}
+
 #include <string.h>
 #include <sys/utsname.h>
 

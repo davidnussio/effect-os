@@ -16,6 +16,9 @@ export interface Arguments {
  * such as MCP starts from the read-only ones.
  */
 export type Capability =
+  | "write-files"
+  | "terminal"
+  | "network"
   | "read-files"
   | "read-system"
   | "spawn-processes"
@@ -26,7 +29,7 @@ export type Capability =
 export const readOnlyCapabilities: ReadonlyArray<Capability> = ["read-files", "read-system"]
 
 export const allCapabilities: ReadonlyArray<Capability> = [
-  "read-files", "read-system", "spawn-processes", "control-processes", "mount", "power"
+  "write-files", "terminal", "network", "read-files", "read-system", "spawn-processes", "control-processes", "mount", "power"
 ]
 
 /**

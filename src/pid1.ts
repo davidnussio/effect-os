@@ -12,11 +12,12 @@ import { makeTraceBuffer, TraceBuffer } from "./traces"
 
 export type ShutdownSignal = "SIGTERM" | "SIGINT"
 export type InitSignal = ShutdownSignal | "SIGCHLD"
-export type ShutdownReason = ShutdownSignal | "poweroff"
+export type ShutdownReason = ShutdownSignal | "poweroff" | "reboot"
 
 /** Lets a shell session ask init to shut down. Only PID 1 provides it. */
 export class Power extends Context.Service<Power, {
   /** Starts the shutdown sequence. Init interrupts the caller's session. */
+  readonly reboot: Effect.Effect<never>
   readonly poweroff: Effect.Effect<never>
 }>()("effect-os/Power") {}
 
@@ -149,11 +150,15 @@ export const initGraph = (options: InitOptions) => ServiceGraph.make<ShutdownReq
         if (signal !== "SIGCHLD") Deferred.doneUnsafe(shutdown, Effect.succeed(signal))
       })
       // Every service started after power is released before this runs.
-      yield* Effect.addFinalizer(() => log("power", "powering off").pipe(
-        Effect.andThen(linux.poweroff),
+      let restart = false
+      yield* Effect.addFinalizer(() => log("power", restart ? "rebooting" : "powering off").pipe(
+        Effect.andThen(restart ? linux.reboot : linux.poweroff),
         Effect.catch(error => log("power", error.message, "Error"))
       ))
-      return Power.of({ poweroff: Deferred.succeed(shutdown, "poweroff").pipe(Effect.andThen(Effect.never)) })
+      const request = (reason: "poweroff" | "reboot") => Effect.sync(() => {
+        if (Deferred.doneUnsafe(shutdown, Effect.succeed(reason))) restart = reason === "reboot"
+      }).pipe(Effect.andThen(Effect.never))
+      return Power.of({ poweroff: request("poweroff"), reboot: request("reboot") })
     }))
   }))
   .add(mount("mount-proc", "proc", "/proc"))
@@ -245,7 +250,7 @@ export const boot = (options: InitOptions) => {
     yield* manager.start(initGraph(options), base).pipe(Effect.provideService(Scope.Scope, services))
 
     const reason = yield* Deferred.await(shutdown)
-    yield* log("init", `${reason === "poweroff" ? "poweroff requested" : `${reason} received`}, shutting down`)
+    yield* log("init", `${reason === "poweroff" || reason === "reboot" ? `${reason} requested` : `${reason} received`}, shutting down`)
     yield* Scope.close(services, Exit.void)
   })).pipe(
     // Every span of every service, session and job goes to the traces buffer.

@@ -1,8 +1,8 @@
 // Boots the web build (build/web, from scripts/build-web.sh) in headless
 // Chrome and prints the guest's serial output. Exits 0 when --expect matches.
 //
-//   bun scripts/web-test/webtest.ts --expect 'effect:/ #'
-//   bun scripts/web-test/webtest.ts --script 'effect:/ #=>ps\n' --expect 'effect:/ #'
+//   bun scripts/web-test/webtest.ts --expect 'effect:~ #'
+//   bun scripts/web-test/webtest.ts --script 'effect:~ #=>ps\n' --expect 'effect:~ #'
 //   bun scripts/web-test/webtest.ts --initrdUrl tbtest.cpio.gz --expect 'TBTEST DONE failures=0'
 //
 // --script "REGEX=>text" types text once REGEX has appeared; steps run in order.

@@ -36,7 +36,7 @@ set send_human [list $typing [expr {$typing * 3}] 1 0.02 [expr {$typing * 8}]]
 set timeout 30
 # Readline ends each prompt by moving the cursor (ESC[nG); wait for that too,
 # or the next caption would split the escape sequence.
-set prompt_pattern {\n[^\n]*effect:[^\r\n#]* # \x1b\[[0-9]+G}
+set prompt_pattern {\n[^\n]*effect:[^\r\n#]* # \x1b\[0m\x1b\[[0-9]+G}
 
 proc fail {message} {
   send_user "\n$message\n"
@@ -85,7 +85,7 @@ proc run {line} {
 spawn -noecho ./boot.sh
 send_user "\033\[2J\033\[H"
 expect {
-  -re {effect:/ # \x1b\[[0-9]+G} {}
+  -re {effect:~ # \x1b\[0m\x1b\[[0-9]+G} {}
   timeout { fail "The guest did not start within 30 s." }
   eof { fail "QEMU exited during boot." }
 }

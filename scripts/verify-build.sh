@@ -32,6 +32,8 @@ mkdir "$second/inspect"
 )
 bun scripts/pipeline.ts "$second/inspect" "ls lib | filter type != directory | select name type size | json" > build/expected-lib.json
 expect scripts/smoke.exp
+expect scripts/smoke.exp playground
+echo "Playground, local networking, editor and reboot passed. See build/playground.log."
 echo 'Release image checks passed, including guest poweroff. Serial transcript saved in build/smoke.log.'
 diff -u build/expected-lib.json build/guest-lib.json
 echo 'The guest pipeline produced the same JSON as the TypeScript pipeline on the host.'

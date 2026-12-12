@@ -94,6 +94,7 @@ export class Linux extends Context.Service<Linux, {
   readonly reapAdopted: Effect.Effect<void, Error>
   readonly childrenPending: Effect.Effect<boolean, ProcessError>
   readonly stopChildren: (force: boolean) => Effect.Effect<void, ProcessError>
+  readonly reboot: Effect.Effect<void, ProcessError>
   readonly poweroff: Effect.Effect<void, ProcessError>
 }>()("effect-os/Linux") {}
 
@@ -104,6 +105,7 @@ export const LinuxLive = Layer.effect(Linux, Effect.gen(function* () {
       effectos_reap: { args: ["int"], returns: "int" },
       effectos_children_pending: { args: [], returns: "int" },
       effectos_stop_children: { args: ["int"], returns: "int" },
+      effectos_reboot: { args: [], returns: "int" },
       effectos_poweroff: { args: [], returns: "int" },
       effectos_uname: { args: ["ptr"], returns: "int" },
       effectos_load_module: { args: ["cstring"], returns: "int" },
@@ -144,6 +146,7 @@ export const LinuxLive = Layer.effect(Linux, Effect.gen(function* () {
     }),
     stopChildren: force => Effect.suspend(() =>
       checked("signal children", native.effectos_stop_children(force ? 1 : 0))),
+    reboot: Effect.suspend(() => checked("reboot", native.effectos_reboot())),
     poweroff: Effect.suspend(() => checked("poweroff", native.effectos_poweroff())),
     loadModule: path => Effect.suspend(() => checked(`load module ${path}`, native.effectos_load_module(path))),
     setLink: (name, up) => Effect.suspend(() => checked(`set ${name} ${up ? "up" : "down"}`, native.effectos_link_set(name, up ? 1 : 0))),

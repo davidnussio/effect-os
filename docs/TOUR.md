@@ -1,6 +1,8 @@
 # Giro di prova in EffectOS
 
-Una sequenza di comandi da provare al prompt `effect:/ #` per capire come funziona EffectOS: comandi che restituiscono dati, pipe tipizzate, servizi, fiber, schedule e tracce. I comandi sono stati provati sul guest ARM64 in QEMU con l'immagine v0.6.
+Una sequenza di comandi da provare al prompt `effect:~ #` per capire come funziona EffectOS: comandi che restituiscono dati, pipe tipizzate, servizi, fiber, schedule e tracce. I comandi sono stati provati sul guest ARM64 in QEMU con l'immagine v0.6.1.
+
+La shell parte in `/home/user`. Se preferisci farti guidare, scrivi `tour`: propone otto missioni e controlla il risultato dei comandi che esegui. Il Tab completa comandi, percorsi e campi. La sezione 11 raccoglie i comandi del playground.
 
 ## Avvio
 
@@ -42,7 +44,8 @@ ps | filter pid < 3
 mount | select source target type
 ```
 
-- Gli stadi sono `filter`, `sort`, `select` e `take`.
+- Gli stadi sono `filter`, `sort`, `select`, `take`, `skip`, `reverse`, `unique`, `count`, `sum`, `avg`, `group-by` e `describe`.
+- `ps | describe` elenca i campi di un comando con il loro tipo.
 - L'output si sceglie con `table` (quello predefinito), `json`, `csv` o `text`.
 - `filter` accetta `=`, `!=`, `<`, `<=`, `>`, `>=` e `~` (contiene).
 - I campi in byte accettano unità, per esempio `ls /lib | filter size > 100kB`.
@@ -185,7 +188,101 @@ exit
 - **Ctrl+D** chiude la sessione; init ne apre una nuova e lo scrive nei log. Poi prova `logs | filter service = shell`.
 - `poweroff` mostra i servizi che si fermano in ordine inverso (shell, scheduler, processi, rete, …) e alla fine la macchina si spegne.
 
+## 11. Il playground
+
+La home contiene documenti, due piccoli progetti, dati JSON e CSV, log e un sito. Tutto sta in RAM.
+
+```text
+fastfetch
+tree ~
+cat README.md
+echo "Ciao EffectOS!" > playground/ciao.txt
+echo "Seconda riga" >> playground/ciao.txt
+cat playground/ciao.txt
+mkdir -p playground/a/b
+cp welcome.txt playground/a/b
+mv playground/a/b/welcome.txt playground/benvenuto.txt
+rm -r playground/a
+```
+
+- `~` è la home e `cd` senza argomenti ci torna. Il prompt mostra la cartella e diventa rosso con un `!` dopo un comando fallito.
+- `>` scrive l'output in un file e `>>` lo aggiunge in fondo. Dentro `filter`, `>` resta un confronto.
+
+Cercare nei file:
+
+```text
+find . | filter type = file | sort size desc | take 3
+find . | filter name ~ .ts | select path size
+find ~ -name "*.md"
+grep ERROR logs/application.log | take 5
+grep -i error logs/application.log | count
+head -n 3 logs/access.log
+tail -f logs/access.log
+wc README.md
+diff downloads/example.txt downloads/archive.txt
+sha256sum welcome.txt
+```
+
+- Anche `find` e `grep` restituiscono record, quindi si filtrano e si ordinano come gli altri.
+- `tail -f` aspetta nuove righe: fermalo con **Ctrl+C**.
+
+Dati con i campi presi dal file:
+
+```text
+open data/users.json | describe
+open data/users.json | filter age > 30 | select name email | take 5
+open data/users.json | group-by city
+open data/products.json | sort price desc | take 5
+open data/products.json | avg price
+open data/countries.csv | filter continent = Europe | count
+open data/products.json | filter price > 100 | save playground/cari.csv
+ps | json > playground/processi.json
+```
+
+- `open` legge JSON e CSV. I campi vengono dai dati, ma la pipe viene controllata lo stesso prima di essere eseguita: `open data/users.json | filter eta > 30` risponde che il campo non esiste.
+- `save` sceglie JSON o CSV dall'estensione del file.
+
+Un editor e le altre applicazioni a tutto schermo:
+
+```text
+edit documents/todo.txt
+less README.md
+top
+watch "ps | sort residentBytes desc | take 5"
+snake
+matrix
+```
+
+- In `edit`: frecce per muoversi, **Ctrl+S** salva, **Ctrl+F** cerca, **Ctrl+X** esce e chiede conferma se ci sono modifiche. I file `.ts`, `.js` e `.json` sono colorati.
+- `top`, `watch`, `less`, `snake` e `matrix` si chiudono con `q`.
+
+Un server web dentro il guest:
+
+```text
+cd ~/website
+serve 8080 &
+jobs
+curl http://localhost:8080
+curl http://localhost:8080/users.json | from-json | filter active = true
+ss | filter state = LISTEN
+edit index.html
+curl http://localhost:8080
+kill %1
+cd
+```
+
+- `serve` è un job: `kill %1` lo ferma e libera la porta. Usa il numero che mostra `jobs`.
+- `from-json` trasforma il testo di `curl` in record.
+- `ping -c 2 127.0.0.1` e `nslookup localhost` funzionano anche nel browser.
+
+Per finire: `help find` mostra un esempio per ogni comando, `history` elenca i comandi della sessione, `reset-demo` ripristina i file di esempio senza toccare i tuoi e `reboot` riavvia la macchina.
+
 ## Limiti di questa immagine
 
-- **Un solo programma esterno.** Oltre a `/init` c'è solo `/bin/helper`: non ci sono altri comandi Unix da lanciare con `run` o `exec`.
+- **La home è in RAM.** Un riavvio cancella ogni modifica. Il guest ha un solo utente, root.
+- **Nel browser c'è solo loopback.** `serve`, `curl` e `ping` funzionano su `localhost` e niente raggiunge Internet. In QEMU sul Mac il guest raggiunge Internet dalla rete utente di QEMU: funzionano anche `nslookup example.com`, `curl https://example.com` e `ping 1.1.1.1`.
+- **Comandi essenziali.** `curl` fa solo richieste GET e restituisce al massimo 4 MiB di testo. `grep` cerca un testo fisso, `find` accetta `-name` con un glob oppure `-type`. `edit` e `less` aprono file di testo fino a 1 MiB.
+- **Una sola redirezione.** Una riga ha un solo `>` o `>>` in fondo. Non ci sono redirezione dell'input, `;` e variabili.
+
+- **Due programmi esterni.** Oltre a `/init` ci sono solo `/bin/helper` e `/bin/ping4`, che `ping` usa per ogni richiesta: non ci sono altri comandi Unix da lanciare con `run` o `exec`.
 - **Durate in secondi decimali.** `duration`, `total` e `max` sono secondi con decimali (per esempio `0.015` vuol dire 15 ms): per ora la tabella non li formatta.
