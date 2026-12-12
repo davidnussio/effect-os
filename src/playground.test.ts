@@ -164,14 +164,20 @@ test("a mission completes only with the real output of the right command", () =>
 }))
 
 // Feeds keys to a full-screen application and keeps the frames it drew.
-const fakeScreen = (keys: ReadonlyArray<string>) => {
+const fakeScreen = (keys: ReadonlyArray<string | { width: number, height: number }>) => {
   const pending = [...keys]
   const frames: Array<string> = []
+  let size = { width: 140, height: 8 }
   const screen: Screen = {
-    width: 140, height: 8,
+    get width() { return size.width },
+    get height() { return size.height },
     draw: frame => { frames.push(frame) },
     read: () => Effect.suspend(() => {
       const key = pending.shift()
+      if (typeof key === "object") {
+        size = key
+        return Effect.succeed("")
+      }
       return key === undefined ? Effect.die("the application read past the scripted keys") : Effect.succeed(key)
     }),
     run: () => Effect.succeed("")
@@ -242,6 +248,42 @@ test("a narrow editor keeps the file name, the state and the cursor position in 
   expect(title!.endsWith(" Modified ")).toBe(true)
   expect(status).toHaveLength(44)
   expect(status!.endsWith(" Ln 1, Col 2 ")).toBe(true)
+}))
+
+test("edit resizes both axes, keeps the cursor visible and pages by the new height", () => withHome(async root => {
+  const path = join(root, "playground/long.txt")
+  const lines = Array.from({ length: 20 }, (_, i) => `line ${i + 1} ${"界".repeat(20)}`)
+  await writeFile(path, lines.join("\n"))
+  const { screen, frames } = fakeScreen([
+    "\x1b[6~", "\x05", { width: 18, height: 4 }, "\x1b[6~", { width: 100, height: 22 }, keys.exit
+  ])
+  await Effect.runPromise(editor(screen, path))
+  const small = frames[3]!.split("\n")
+  expect(small).toHaveLength(4)
+  expect(small.map(row => Bun.stringWidth(row))).toEqual([18, 16, 17, 18])
+  expect(small[2]).toContain("\x1b[7m \x1b[0m")
+  expect(small[3]).toContain("7:28")
+  const large = frames[5]!.split("\n")
+  expect(large).toHaveLength(22)
+  expect(large[1]).toBe(lines[0]!)
+  expect(large[9]).toContain(lines[8]!)
+  expect(large[20]).toBe(lines[19]!)
+  expect(large[21]).toContain("Ln 9, Col 28")
+  expect(Bun.stringWidth(large[21]!)).toBe(100)
+}))
+
+test("resizing preserves search, unsaved changes and the exit prompt", () => withHome(async root => {
+  const path = join(root, "documents/shopping.txt")
+  const { screen, frames } = fakeScreen([
+    keys.find, ...type("Egg"), { width: 24, height: 2 }, keys.enter, "X", keys.exit,
+    { width: 90, height: 12 }, "s"
+  ])
+  await Effect.runPromise(editor(screen, path))
+  expect(frames[5]!.split("\n")).toHaveLength(2)
+  expect(frames[5]).toContain("Find: Egg")
+  expect(frames.at(-1)).toContain("Unsaved changes")
+  expect(frames.at(-1)).toContain("Modified")
+  expect(await readFile(path, "utf8")).toContain("XEggs")
 }))
 
 test("the editor refuses directories and binary files", () => withHome(async root => {

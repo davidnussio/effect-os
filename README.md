@@ -31,7 +31,7 @@ curl http://localhost:8080/users.json | from-json | filter active = true
 
 - **Files:** `echo`, `>`, `>>`, `touch`, `mkdir`, `rm`, `cp`, `mv`, `ln`, `find`, `tree`, `du`, `df`, `stat`, `grep`, `head`, `tail -f`, `wc`, `less`, `diff`, `base64` and `sha256sum`.
 - **Data:** `open` reads JSON and CSV as rows and `from-json` decodes the text of another command. Their fields come from the data, and the pipeline is still checked before it runs. The stages `count`, `sum`, `avg`, `group-by`, `unique`, `reverse`, `skip` and `describe` work on every command, and `save` or `>` writes the result.
-- **Full screen:** `edit` is a small editor with search and colors for TypeScript and JSON. `top`, `watch`, `snake` and `matrix` use the same terminal service.
+- **Full screen** — `edit` fills the terminal and adapts when you resize it. Use Ctrl+F to search, Ctrl+S to save and Ctrl+X to exit. It highlights TypeScript and JSON. `top`, `watch`, `snake` and `matrix` use the same terminal service.
 - **Network:** `ping`, `nslookup`, `curl`, `ss`, `hostname` and `serve`, a static web server for the current directory that stops with its job.
 - **System:** `fastfetch`, `history`, `date`, `whoami`, `id`, `env`, `sleep`, `man`, `which`, `cal`, `fortune`, `cowsay`, `colors`, `benchmark`, `reboot` and `reset-demo`.
 
@@ -41,7 +41,8 @@ curl http://localhost:8080/users.json | from-json | filter active = true
 - The guest has one user, root. `whoami` and `id` report it.
 - In the browser the guest has only the loopback interface, so `serve`, `curl` and `ping` work on `localhost` and nothing reaches the Internet. In QEMU on a Mac the guest reaches the Internet through QEMU's user network, so `nslookup example.com`, `curl https://example.com` and `ping 1.1.1.1` work too.
 - `curl` sends GET requests and returns up to 4 MiB of text. `serve` listens on `127.0.0.1` only and skips hidden files and symbolic links.
-- `edit` and `less` open text files up to 1 MiB. `grep` looks for a fixed text, and `find` accepts `-name` with a glob or `-type`.
+- `edit` and `less` open text files up to 1 MiB. Over QEMU's serial console, `edit` uses cursor position reports to detect the window size. Terminals that ignore the request keep the initial size, usually 80 × 24.
+- `grep` looks for a fixed text, and `find` accepts `-name` with a glob or `-type`.
 - A line has one `>` or `>>` at its end. There is no input redirection, no `;` and no variable expansion.
 
 The build assembles the initramfs from an empty directory. The [rootfs manifest](scripts/initramfs.mtree) lists the executable, musl loader, shared libraries, mountpoints, OS identification and early console. macOS bsdtar writes the character device `/dev/console` (5, 1) directly into the archive, so an ordinary user can build the image.

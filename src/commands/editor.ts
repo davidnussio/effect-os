@@ -3,7 +3,7 @@ import * as fs from "node:fs/promises"
 import * as Command from "../command"
 import { attempt, FileSystemError, InputError } from "../errors"
 import { resolvePath } from "../session"
-import { bar, clean, fullScreen, type Screen } from "../terminal"
+import { bar, clean, clip, fullScreen, type Screen } from "../terminal"
 
 const highlight = (text: string) => text.replace(
   /"[^"]*"|'[^']*'|\b(?:const|export|let|import|return|function|type|number|string|true|false|null|\d+)\b/g,
@@ -17,6 +17,33 @@ const read = (path: string) => attempt(path, async () => {
   return text
 })
 
+const title = (screen: Screen, path: string, dirty: boolean) => {
+  const prefix = screen.width >= 44 ? " EffectOS Editor   " : ""
+  const state = dirty ? (screen.width >= 32 ? "Modified" : "*") : ""
+  const room = Math.max(1, screen.width - prefix.length - (state ? state.length + 2 : 0))
+  const name = Bun.stringWidth(path) <= room ? path : "…" + clip(path, room - 1, true)
+  return bar(screen, prefix + name, state)
+}
+
+const shortcuts = [" ^S Save   ^X Exit   ^F Find   ^G Help", " ^S Save ^X Exit ^F Find", "^S ^X ^F", "^S ^X"]
+
+const footer = (screen: Screen, mode: "edit" | "search" | "quit", query: string, status: string, y: number, x: number) => {
+  const { width } = screen
+  if (mode === "quit") {
+    const prompt = width >= 45 ? " Unsaved changes: [s]ave  [d]iscard  [c]ancel"
+      : width >= 25 ? "s:save d:discard c:cancel" : "Save? s/d/c"
+    return bar(screen, prompt)
+  }
+  if (mode === "search") {
+    const prefix = width >= 10 ? "Find: " : "/"
+    return bar(screen, prefix + clip(query, width - prefix.length, true))
+  }
+  const position = width >= 40 ? `Ln ${y+1}, Col ${x+1}` : `${y+1}:${x+1}`
+  const right = position.length + 10 <= width ? position : ""
+  const room = width - (right ? right.length + 2 : 0)
+  return bar(screen, status || shortcuts.find(text => text.length <= room) || "^S", right)
+}
+
 export const editor = (screen: Screen, path: string) => Effect.gen(function* () {
   let saved = yield* read(path).pipe(Effect.catchIf(e => e.code === "ENOENT", () => Effect.succeed("")))
   const color = /\.(ts|json|js)$/.test(path)
@@ -24,28 +51,35 @@ export const editor = (screen: Screen, path: string) => Effect.gen(function* () 
   let y = 0, x = 0, top = 0, left = 0
   let mode: "edit" | "quit" | "search" = "edit"
   let query = "", status = "", dirty = false
-  const page = screen.height - 2
-  const toolbar = "^S Save   ^X Exit   ^F Find   ^G Help"
-  // Keep the file name in view when the directory does not fit the title.
-  const room = Math.max(8, screen.width - 30)
-  const name = path.length > room ? "…" + path.slice(1 - room) : path
+  if (screen.watchSize) yield* Effect.forkScoped(screen.watchSize, { startImmediately: true })
+  let lastWidth = screen.width
+  const paint = (text: string) => color ? highlight(text) : text
   while (true) {
-    top = Math.max(y - page + 1, Math.min(y, top))
-    left = Math.max(x - screen.width + 1, Math.min(x, left))
-    const frame = [bar(screen, ` EffectOS Editor   ${name}`, dirty ? "Modified" : "")]
+    const { width, height } = screen
+    const page = Math.max(1, height - 2)
+    top = Math.max(0, y - page + 1, Math.min(y, top, lines.length - page))
+    // Only inspect a window around the cursor, even on very long lines.
+    const current = lines[y]!
+    const cursor = clip(clean(current[x] ?? " "), width) || " "
+    const start = Math.max(0, x - width, width > lastWidth ? 0 : Math.min(left, x))
+    const before = clip(clean(current.slice(start, x).join("")), width - Bun.stringWidth(cursor), true)
+    left = x - Array.from(before).length
+    lastWidth = width
+    const frame = height >= 3 ? [title(screen, path, dirty)] : []
     for (let i = top; i < top + page; i++) {
       const chars = lines[i] ?? []
-      const part = (a: number, b: number) => {
-        const text = clean(chars.slice(a, b).join(""))
-        return color ? highlight(text) : text
+      if (i === y) {
+        const room = width - Bun.stringWidth(before) - Bun.stringWidth(cursor)
+        const after = clip(clean(chars.slice(x+1, x+1+room).join("")), room)
+        frame.push(paint(before) + "\x1b[7m" + cursor + "\x1b[0m" + paint(after))
+      } else {
+        frame.push(paint(clip(clean(chars.slice(left, left+width).join("")), width)))
       }
-      frame.push(i === y ? part(left, x) + "\x1b[7m" + clean(chars[x] ?? " ") + "\x1b[0m" + part(x+1, left+screen.width)
-        : part(left, left+screen.width))
     }
-    frame.push(bar(screen, mode === "quit" ? " Unsaved changes: [s]ave  [d]iscard  [c]ancel"
-      : mode === "search" ? " Find: " + query : " " + (status || toolbar), `Ln ${y+1}, Col ${x+1}`))
+    if (height >= 2 || mode !== "edit") frame[height - 1] = footer(screen, mode, query, status, y, x)
     screen.draw(frame.join("\n"))
     const key = yield* screen.read()
+    if (key === "") continue
     status = ""
     const back = key === "\x7f" || key === "\b"
     const enter = key === "\r" || key === "\n"
@@ -58,6 +92,7 @@ export const editor = (screen: Screen, path: string) => Effect.gen(function* () 
         mode = "edit"
         status = "Not found"
         for (let step = 0; query && step <= lines.length; step++) {
+          if (step && step % 1024 === 0) yield* Effect.yieldNow
           const row = (y + step) % lines.length
           const line = lines[row]!.join("")
           const index = line.indexOf(query, step === 0 ? lines[y]!.slice(0, x+1).join("").length : 0)
@@ -124,7 +159,7 @@ export const editor = (screen: Screen, path: string) => Effect.gen(function* () 
     }
     x = Math.min(x, lines[y]!.length)
   }
-})
+}).pipe(Effect.scoped)
 
 const pager = (screen: Screen, path: string) => Effect.gen(function* () {
   const lines = (yield* read(path)).split("\n")
