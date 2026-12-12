@@ -24,6 +24,15 @@ log_file -noappend $transcripts($mode)
 if {$mode eq "supervision"} {
   set env(EFFECTOS_CMDLINE) "effectos.processes.termGraceSeconds=1"
 }
+# boot.sh forwards a host port to the guest. Only the playground checks use
+# it, on a free port, so a busy port on the host cannot change a result.
+set env(EFFECTOS_FORWARD) ""
+if {$mode eq "playground"} {
+  set listener [socket -server {} -myaddr 127.0.0.1 0]
+  set forward [lindex [fconfigure $listener -sockname] 2]
+  close $listener
+  set env(EFFECTOS_FORWARD) $forward
+}
 set deadline [expr {[clock seconds] + 60}]
 spawn -noecho ./boot.sh
 
@@ -271,7 +280,7 @@ proc failed_mount_checks {} {
 }
 
 proc playground_checks {} {
-  global root
+  global root forward
   set site "effect:~/website # "
   # fastfetch greets the console with values read from the running guest.
   need "root@effectos"
@@ -349,6 +358,16 @@ proc playground_checks {} {
     send -- $key
     need $root
   }
+  # A server that listens beyond loopback answers the host on the forwarded port.
+  command "cd website" $site
+  command "serve $forward 0.0.0.0 &" $site {[3] #}
+  command "ss | filter state = LISTEN" $site "0.0.0.0:$forward"
+  if {[catch {exec curl -fsS --max-time 5 http://127.0.0.1:$forward/} page]} {
+    fail "The host could not reach the guest's server: $page"
+  }
+  if {[string first "Hello from EffectOS!" $page] < 0} { fail "Unexpected page from the guest: $page" }
+  command "kill %3" $site
+  command "cd" $root
   command "mkdir -p playground/a/b" $root
   command "cp welcome.txt playground/a/b" $root
   command "tree playground" $root "welcome.txt"

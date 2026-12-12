@@ -172,6 +172,8 @@ const staticSite = (directory: string) => async (request: Request) => {
   }
 }
 
+const isIpv4 = (text: string) => ipv4Pattern.test(`${text}/32`) && text.split(".").every(n => Number(n) <= 255)
+
 // Keep runtime-specific operations separate from the command contracts.
 // A replacement runtime can override this service without changing commands.
 export const NetworkTools = Context.Reference("effect-os/NetworkTools", {
@@ -180,7 +182,7 @@ export const NetworkTools = Context.Reference("effect-os/NetworkTools", {
       try: async () => {
         if (!host.trim()) throw new Error("expected a hostname")
         if (host === "localhost") return [{ address: "127.0.0.1", family: 4 }]
-        if (family === 4 && ipv4Pattern.test(`${host}/32`) && host.split(".").every(n => Number(n) <= 255)) {
+        if (family === 4 && isIpv4(host)) {
           return [{ address: host, family: 4 }]
         }
         if (!Bun.dns) throw new Error("DNS requires the Bun runtime")
@@ -192,11 +194,13 @@ export const NetworkTools = Context.Reference("effect-os/NetworkTools", {
       try: signal => getText(url, signal),
       catch: networkFailure("curl")
     }).pipe(within("curl", 15000)),
-    serve: (directory: string, port: number) => Effect.acquireUseRelease(
+    serve: (directory: string, port: number, address = "127.0.0.1") => Effect.acquireUseRelease(
       Effect.try({
         try: () => {
           if (!Bun.serve) throw new Error("HTTP requires the Bun runtime")
-          return Bun.serve({ hostname: "127.0.0.1", port, fetch: staticSite(directory), development: false })
+          // A name would be resolved, and could bind an address nobody chose.
+          if (!isIpv4(address)) throw new Error(`expected an IPv4 address such as 0.0.0.0, not ${address}`)
+          return Bun.serve({ hostname: address, port, fetch: staticSite(directory), development: false })
         },
         catch: networkFailure("serve")
       }),

@@ -33,15 +33,18 @@ export const curl = Command.make({
 
 export const serve = Command.make({
   name: "serve",
-  description: "Serve this directory on localhost (default 8080). Run serve 8080 & for a background job",
-  input: Schema.Struct({ port: Schema.optionalKey(Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 65535 }))) }),
-  arguments: { positional: ["port"] },
+  description: "Serve this directory on localhost (default 8080), or on every interface with serve 8080 0.0.0.0. Run serve 8080 & for a background job",
+  input: Schema.Struct({
+    port: Schema.optionalKey(Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 65535 }))),
+    address: Schema.optionalKey(Schema.String)
+  }),
+  arguments: { positional: ["port", "address"] },
   output: Schema.Void,
   error: NetworkError,
   capabilities: ["network", "read-files"],
-  execute: Effect.fnUntraced(function* ({ port = 8080 }) {
+  execute: Effect.fnUntraced(function* ({ port = 8080, address }) {
     const directory = yield* currentDirectory
-    return yield* (yield* NetworkTools).serve(directory, port)
+    return yield* (yield* NetworkTools).serve(directory, port, address)
   })
 })
 

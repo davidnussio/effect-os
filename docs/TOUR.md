@@ -272,6 +272,7 @@ cd
 ```
 
 - `serve` è un job: `kill %1` lo ferma e libera la porta. Usa il numero che mostra `jobs`.
+- Per aprire il sito dal Mac: `serve 8080 0.0.0.0 &` nel guest, poi `http://localhost:8080` nel browser del Mac. Senza `0.0.0.0` il server ascolta solo dentro il guest. `boot.sh` inoltra la porta 8080; l'indirizzo del guest, `10.0.2.15`, dal Mac non risponde.
 - `from-json` trasforma il testo di `curl` in record.
 - `ping -c 2 127.0.0.1` e `nslookup localhost` funzionano anche nel browser.
 

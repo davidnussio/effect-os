@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { Effect, Fiber, Layer, Stream } from "effect"
 import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
 import { curl, nslookup, ping, serve, sockets } from "./commands/net-tools"
 import { Linux } from "./linux"
@@ -82,4 +82,24 @@ test("serve reads live files on loopback, refuses links and releases its port on
   }
   const next = Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response() })
   await next.stop(true)
+})
+
+test("serve listens on the address it is given and refuses a name", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "effectos-server-"))
+  const listener = Bun.serve({ hostname: "0.0.0.0", port: 0, fetch: () => new Response() })
+  const port = String(listener.port!)
+  await listener.stop(true)
+  const start = (address: string) => serve.invoke({ port, address }).pipe(Effect.provide(Session.layer(directory)))
+  const server = Effect.runFork(start("0.0.0.0"))
+  try {
+    await writeFile(join(directory, "index.html"), "Everywhere")
+    expect(await Effect.runPromise(curl.execute({ url: `http://127.0.0.1:${port}/` }))).toBe("Everywhere")
+    const other = Object.values(networkInterfaces()).flat().find(item => item?.family === "IPv4" && !item.internal)
+    if (other) expect(await (await fetch(`http://${other.address}:${port}/`)).text()).toBe("Everywhere")
+  } finally {
+    await Effect.runPromise(Fiber.interrupt(server))
+    await rm(directory, { recursive: true, force: true })
+  }
+  const failure = await Effect.runPromise(Effect.flip(start("example.com")))
+  expect(failure.message).toBe("serve: expected an IPv4 address such as 0.0.0.0, not example.com")
 })
