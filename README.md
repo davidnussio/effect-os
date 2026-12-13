@@ -75,7 +75,7 @@ For a guided sequence of commands and pipelines to try, see [docs/TOUR.md](docs/
 
 ## Boot a PC from a USB stick
 
-`EFFECTOS_ARCH=x86_64` builds the same userspace for x86_64 and packs it as a disk image for a USB stick. The target is a 2018 Huawei MateBook X Pro. So far the image has booted only under emulation, in QEMU with UEFI firmware and the image attached as a USB disk; the boot on the laptop is the next step of the [roadmap](ROADMAP.md).
+`EFFECTOS_ARCH=x86_64` builds the same userspace for x86_64 and packs it as a disk image for a USB stick. The target is a 2018 Huawei MateBook X Pro. On that laptop the kernel and initramfs have booted [from the GRUB of an installed Linux](#boot-from-grub-on-a-linux-pc). The USB image has booted only under emulation so far, in QEMU with UEFI firmware and the image attached as a USB disk; its boot on the laptop is the next step of the [roadmap](ROADMAP.md).
 
 ```sh
 EFFECTOS_ARCH=x86_64 ./build.sh
@@ -109,5 +109,22 @@ EFFECTOS_ARCH=x86_64 ./scripts/verify-build.sh
 ```
 
 `verify-build.sh` compares two clean builds of the four files byte for byte, runs every guest check of the ARM64 build on the x86_64 kernel and initramfs, then boots the USB image: the firmware starts `BOOTX64.EFI` from the emulated stick, the guest reports the image's command line and its services, and powers off. The transcripts are in `build/x86_64/`, the last one in `usb.log`.
+
+### Boot from GRUB on a Linux PC
+
+A PC that already runs Linux with GRUB can start EffectOS without a stick. This is how it first booted on the MateBook, from the GRUB of Kali Linux. Copy `vmlinuz-lts` and `initramfs.cpio.gz` from `build/x86_64/` to `/boot/effectos/` on the PC, add this entry at the end of `/etc/grub.d/40_custom` and run `sudo update-grub`:
+
+```
+menuentry "EffectOS" {
+    load_video
+    set gfxpayload=keep
+    insmod gzio
+    search --no-floppy --file --set=root /boot/effectos/vmlinuz-lts
+    linux /boot/effectos/vmlinuz-lts console=tty0 rdinit=/init hostname=effectos effectos.network.interface=lo
+    initrd /boot/effectos/initramfs.cpio.gz
+}
+```
+
+`load_video` and `gfxpayload=keep` make GRUB hand its framebuffer to the kernel, which has no video driver of its own to set one up. If `/boot` is a partition of its own (`findmnt /boot` prints a line), leave `/boot` out of the three paths. GRUB reports a file it cannot find, so check the two names and sizes in `/boot/effectos/` first when the entry does not start. The installed system is not touched: EffectOS runs from RAM, and `reboot` or `poweroff` brings the GRUB menu back.
 
 The architecture and baseline recovery procedure are in [AGENTS.md](AGENTS.md). The milestone plan and its boot checks are in [ROADMAP.md](ROADMAP.md).
