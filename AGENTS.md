@@ -30,6 +30,10 @@ The build checks the native macOS Bun compiler revision and passes the verified 
 
 The archive builder uses UTC, a fixed umask, archive permissions, sorted paths, epoch timestamps (including symlinks), root ownership and synthetic inode/device numbers. Bun compresses the stream at a fixed level. `scripts/verify-build.sh` compares both artifacts byte for byte across two clean builds, boots the result and records the serial transcript. For this source, the rebuilt initramfs SHA-256 is `edaf265d31c773cca8923267f0c6eb22287323e3bbf343997bc0d38ede567e27`. The kernel matches the original baseline.
 
+### x86_64 build and USB image
+
+`EFFECTOS_ARCH=x86_64` selects the second architecture in `build.sh`, `boot.sh`, `scripts/smoke.exp` and `scripts/verify-build.sh`; without it they work on ARM64 as before. The x86_64 outputs and transcripts are in `build/x86_64/`. Besides the kernel and initramfs the build writes `effectos.efi`, systemd's EFI stub with the kernel, initramfs and command line appended by `scripts/uki.ts`, and `effectos-usb.img`, the GPT and FAT32 disk that `scripts/usb-image.ts` writes around it. `scripts/boot-usb.sh` boots that disk in QEMU with UEFI firmware. `scripts/initramfs.mtree` holds the entries common to both architectures. The build adds the musl loader, the network modules and `network.load`, and writes the complete manifest to the output directory.
+
 ## Implementation milestones
 
 Follow the [roadmap](ROADMAP.md) for the implementation order and guest acceptance checks. Use the Effect API shipped in the lockfile. Host-side type checks and service tests complement the guest boot at every milestone.

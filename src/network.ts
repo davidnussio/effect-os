@@ -7,7 +7,7 @@ import { log } from "./logs"
 import { Settings } from "./settings"
 
 /**
- * The network service. It loads the virtio-net driver, brings up loopback
+ * The network service. It loads the image's network driver, brings up loopback
  * and the configured interface, and assigns the IPv4 address and default
  * gateway from the settings. Releasing it takes the interface down.
  */
@@ -30,8 +30,15 @@ export class Network extends Context.Service<Network, {
   readonly interfaces: Effect.Effect<ReadonlyArray<Interface>, FileSystemError | ProcessError>
 }>()("effect-os/Network") {}
 
-/** Modules under /lib/modules/<release>/kernel, in load order. */
-export const networkModules = ["net/core/failover", "drivers/net/net_failover", "drivers/net/virtio_net"] as const
+/**
+ * The modules of the network driver, in load order, as paths under
+ * `<root>/<release>/kernel` without `.ko`. The build writes the list for the
+ * image's kernel to `network.load`; a kernel with the driver built in has none.
+ */
+const networkModules = (root: string, release: string) =>
+  Effect.promise(() => readFile(join(root, release, "network.load"), "utf8").catch(() => "")).pipe(
+    Effect.map(text => text.split("\n").map(line => line.trim()).filter(line => line !== ""))
+  )
 
 const ipv4Pattern = /^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/
 
@@ -72,7 +79,7 @@ const waitFor = (path: string, timeoutMillis: number) => Effect.gen(function* ()
   }
 })
 
-export const networkLayer = (sysfs = "/sys", waitMillis = 2000) => Layer.effect(Network, Effect.gen(function* () {
+export const networkLayer = (sysfs = "/sys", waitMillis = 2000, modules = "/lib/modules") => Layer.effect(Network, Effect.gen(function* () {
   const linux = yield* Linux
   const settings = (yield* Settings).values.network
   // The browser launcher explicitly requests "lo" only. In that mode the
@@ -80,8 +87,8 @@ export const networkLayer = (sysfs = "/sys", waitMillis = 2000) => Layer.effect(
   const name = settings.interface === "lo" ? "" : settings.interface
   if (name !== "") {
     const { release } = yield* linux.uname
-    for (const module of networkModules) {
-      yield* linux.loadModule(`/lib/modules/${release}/kernel/${module}.ko`)
+    for (const module of yield* networkModules(modules, release)) {
+      yield* linux.loadModule(join(modules, release, "kernel", `${module}.ko`))
     }
   }
   yield* linux.setLink("lo", true)

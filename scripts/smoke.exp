@@ -6,19 +6,30 @@
 #                           status, reaping, cleanup of jobs and schedules,
 #                           SIGINT, SIGKILL
 #   smoke.exp failed-mount  test image: mount error, shell, SIGTERM
+#   smoke.exp usb           x86_64 only: the USB disk image, started by UEFI
+#                           firmware as on a PC, with its own command line
+# EFFECTOS_ARCH=x86_64 runs the same checks on the x86_64 build, which a Mac
+# emulates in software.
 cd [file join [file dirname [info script]] ..]
 set mode [expr {$argv eq "" ? "release" : $argv}]
-array set transcripts {
-  playground build/playground.log
-  release build/smoke.log
-  supervision build/supervision.log
-  failed-mount build/mount-failure.log
+set arch [expr {[info exists env(EFFECTOS_ARCH)] ? $env(EFFECTOS_ARCH) : "aarch64"}]
+switch -- $arch {
+  aarch64 { set out build; set kernel_release 7.3.7-1-virt; set seconds 60 }
+  x86_64 { set out build/x86_64; set kernel_release 7.3.8-0-lts; set seconds 300 }
+  default { puts stderr "Unknown EFFECTOS_ARCH: $arch"; exit 2 }
 }
-if {![info exists transcripts($mode)]} {
-  puts stderr "Unknown mode: $mode"
+array set transcripts {
+  playground playground.log
+  release smoke.log
+  supervision supervision.log
+  failed-mount mount-failure.log
+  usb usb.log
+}
+if {![info exists transcripts($mode)] || ($mode eq "usb" && $arch ne "x86_64")} {
+  puts stderr "Unknown mode for $arch: $mode"
   exit 2
 }
-log_file -noappend $transcripts($mode)
+log_file -noappend $out/$transcripts($mode)
 # The supervision checks expect a 1 s SIGTERM grace period, set on the kernel
 # command line so that config reports it with the source cmdline.
 if {$mode eq "supervision"} {
@@ -33,8 +44,12 @@ if {$mode eq "playground"} {
   close $listener
   set env(EFFECTOS_FORWARD) $forward
 }
-set deadline [expr {[clock seconds] + 60}]
-spawn -noecho ./boot.sh
+set deadline [expr {[clock seconds] + $seconds}]
+if {$mode eq "usb"} {
+  spawn -noecho ./scripts/boot-usb.sh
+} else {
+  spawn -noecho ./boot.sh
+}
 
 proc fail {message} {
   puts stderr $message
@@ -87,7 +102,7 @@ proc expect_poweroff {} {
 set root "effect:~ # "
 
 proc release_checks {} {
-  global root
+  global root arch out kernel_release
   need "Welcome to EffectOS v0.6.1-dev"
   need "Bun 1.4.5\r"
   need "PID: 1\r"
@@ -98,7 +113,7 @@ proc release_checks {} {
   command "help" $root "run <argv...>" "Stop all processes and power off\r"
   command "cd /proc" $procdir
   command "pwd" $procdir "/proc\r"
-  command "cat /proc/sys/kernel/osrelease" $procdir "7.3.7-1-virt\r"
+  command "cat /proc/sys/kernel/osrelease" $procdir "$kernel_release\r"
   set root "effect:/ # "
   command "cd /" $root
   command "ls /" $root "\ninit  /init  file  "
@@ -112,7 +127,7 @@ proc release_checks {} {
   command "exec helper exit 3" $root "helper exited with status 3\r"
   command "cat" $root "Usage: cat <path>\r"
   command "cd /init" $root "ENOTDIR"
-  command "uname" $root "sysname: Linux\r" "release: 7.3.7-1-virt\r" "machine: aarch64\r"
+  command "uname" $root "sysname: Linux\r" "release: $kernel_release\r" "machine: $arch\r"
   command "ps" $root "init" " /init\r" {[kthreadd]}
   command "free" $root "totalBytes: " "availableBytes: "
   command "uptime" $root "uptimeSeconds: " "load15: "
@@ -121,7 +136,7 @@ proc release_checks {} {
   send -- "mount tmpfs /root\r"
   need_match {(tmpfs +/root +tmpfs)}
   need $root
-  command "uname | json" $root {"machine": "aarch64"}
+  command "uname | json" $root "\"machine\": \"$arch\""
   command "ls / | json" $root {"name": "init"} {"modifiedAt": "1970-01-01T00:00:00.000Z"}
   command "ps | filter pid = 1 | select pid name command" $root "  1  init  /init\r"
   command "ls / | filter type = file | select name size | csv" $root "name,size\r" "\ninit,"
@@ -166,7 +181,7 @@ proc release_checks {} {
   # Serial output lines end in one or more CRs before the LF. Readline
   # redraws the prompt with escape sequences, so allow them before it.
   set lib_json [need_match {json\r+?\n(\[.*?\])\r+?\n[^\n]*?effect:/ # }]
-  set file [open build/guest-lib.json w]
+  set file [open $out/guest-lib.json w]
   puts $file [string map {"\r" ""} $lib_json]
   close $file
   command "exit" $root "Cannot terminate PID 1"
@@ -280,12 +295,12 @@ proc failed_mount_checks {} {
 }
 
 proc playground_checks {} {
-  global root forward
+  global root forward kernel_release
   set site "effect:~/website # "
   # fastfetch greets the console with values read from the running guest.
   need "root@effectos"
   need "EffectOS 0.6.1-dev\r"
-  need "Linux 7.3.7-1-virt\r"
+  need "Linux $kernel_release\r"
   need "TypeScript + Effect\r"
   need_match {Services  \x1b\[0m([0-9]+) running}
   need $root
@@ -392,7 +407,33 @@ proc playground_checks {} {
   expect_poweroff
 }
 
+# The image that goes on the stick, started by UEFI firmware from a USB
+# disk. Its built-in command line configures loopback only, as on a PC whose
+# network interface the image has no driver for.
+proc usb_checks {} {
+  global root arch kernel_release
+  need "Welcome to EffectOS v0.6.1-dev"
+  need "/proc/1/exe -> /init\r"
+  need $root
+  command "uname" $root "release: $kernel_release\r" "machine: $arch\r"
+  # The stub passes the command line that the build put in the image, and
+  # boot-usb.sh adds the serial console after it.
+  command "cat /proc/cmdline" $root "console=tty0 rdinit=/init hostname=effectos quiet effectos.network.interface=lo console=ttyS0\r"
+  command "config | filter source = cmdline | text" $root "\nnetwork.interface\tlo\tcmdline\r"
+  command "services | filter status != running | json" $root "\n\[\]\r"
+  command "ip | select name up ipv4 | text" $root "\nlo\ttrue\t127.0.0.1/8\r"
+  command "ps | filter pid = 1 | select pid name command" $root "  1  init  /init\r"
+  command "free" $root "totalBytes: " "availableBytes: "
+  command "ls /sys/firmware/efi | select name | text" $root "\nefivars\r"
+  command "exec helper print 1 | select source line | text" $root "\nstdout\tline 1\r"
+  command "ping -c 1 127.0.0.1" $root "reply"
+  send -- "poweroff\r"
+  need "EffectOS init: poweroff requested, shutting down"
+  expect_poweroff
+}
+
 switch -- $mode {
+  usb { usb_checks }
   playground { playground_checks }
   release { release_checks }
   supervision { supervision_checks }

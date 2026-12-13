@@ -14,8 +14,13 @@ import { loadSettings, Settings } from "./settings"
 import { execute } from "./shell"
 
 let sysfs = ""
+let modules = ""
 beforeAll(async () => {
   sysfs = await mkdtemp(join(tmpdir(), "effectos-net-"))
+  // The image lists the driver's modules for its kernel, in load order.
+  modules = join(sysfs, "modules")
+  await mkdir(join(modules, "7.3.7-1-virt"), { recursive: true })
+  await writeFile(join(modules, "7.3.7-1-virt/network.load"), "net/core/failover\ndrivers/net/net_failover\ndrivers/net/virtio_net\n")
   for (const [name, flags, operstate, mac, mtu] of [
     ["lo", "0x9", "unknown", "00:00:00:00:00:00", "65536"],
     ["eth0", "0x1003", "up", "52:54:00:12:34:56", "1500"]
@@ -42,7 +47,7 @@ const start = (cmdline: string, program: (calls: Array<string>) => Effect.Effect
   const settings = Layer.effect(Settings, loadSettings({ cmdline, file: "" }))
   const logs = Logger.layer([bufferLogger(LogBuffer.of({ entries: Effect.succeed([]), append: entry => { calls.push(`log ${entry.message}`) } }))])
   return Effect.runPromise(program(calls).pipe(
-    Effect.provide(Layer.provideMerge(networkLayer(sysfs, 50), Layer.merge(linux, settings))),
+    Effect.provide(Layer.provideMerge(networkLayer(sysfs, 50, modules), Layer.merge(linux, settings))),
     Effect.provide(logs),
     Effect.as(calls)
   ))
@@ -51,9 +56,9 @@ const start = (cmdline: string, program: (calls: Array<string>) => Effect.Effect
 test("the network service loads the driver and configures the interface from the settings", async () => {
   const calls = await start("effectos.network.address=10.0.2.15/24 effectos.network.gateway=10.0.2.2", () => Effect.void)
   expect(calls).toEqual([
-    "load /lib/modules/7.3.7-1-virt/kernel/net/core/failover.ko",
-    "load /lib/modules/7.3.7-1-virt/kernel/drivers/net/net_failover.ko",
-    "load /lib/modules/7.3.7-1-virt/kernel/drivers/net/virtio_net.ko",
+    `load ${modules}/7.3.7-1-virt/kernel/net/core/failover.ko`,
+    `load ${modules}/7.3.7-1-virt/kernel/drivers/net/net_failover.ko`,
+    `load ${modules}/7.3.7-1-virt/kernel/drivers/net/virtio_net.ko`,
     "lo up",
     "eth0 up",
     "eth0 10.0.2.15/24",
