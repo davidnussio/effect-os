@@ -3,6 +3,7 @@ import { constants } from "node:os"
 import { FiberError, FiberRegistry } from "../fibers"
 import { JobError, JobInfo, Jobs } from "../jobs"
 import * as Command from "../command"
+import { InputError } from "../errors"
 import { Power } from "../pid1"
 import { ExitStatus, lines, ProcessIoError, ProcessManager, SpawnError } from "../processes"
 import { ServiceUnavailableError } from "./kernel"
@@ -24,6 +25,27 @@ export const pid = Command.make({
   execute: () => Effect.sync(() => ({ pid: process.pid }))
 })
 
+export const sleep = Command.make({
+  name: "sleep", description: "Wait for a duration such as 2, 500ms, 5s or 1m",
+  input: Schema.Struct({ duration: Schema.String }), arguments: { positional: ["duration"] },
+  error: InputError, output: Schema.Void,
+  execute: ({ duration }) => {
+    const match = /^(\d+(?:\.\d+)?)(ms|s|m|h)?$/.exec(duration)
+    const ms = match && Number(match[1]) * ({ ms: 1, s: 1000, m: 60000, h: 3600000 }[match[2] ?? "s"] ?? 1000)
+    return ms !== null && ms <= 2147483647 ? Effect.sleep(ms)
+      : Effect.fail(new InputError({ command: "sleep", message: "expected a duration such as 2s" }))
+  }
+})
+
+// The image has no sleep program: exec sleep and run sleep wait with the
+// Effect command instead. Interrupting the caller interrupts the wait.
+const effectSleep = (argv: readonly [string, ...Array<string>]) => {
+  if (argv[0] !== "sleep") return undefined
+  return argv.length === 2
+    ? sleep.execute({ duration: argv[1]! }).pipe(Effect.mapError(error => new SpawnError({ program: "sleep", message: error.message })))
+    : Effect.fail(new SpawnError({ program: "sleep", message: "usage: sleep <duration>" }))
+}
+
 export const run = Command.make({
   name: "run",
   description: "Run a program with its output on the console and wait for it to exit",
@@ -33,6 +55,8 @@ export const run = Command.make({
   arguments: { rest: "argv" },
   capabilities: ["spawn-processes"],
   execute: Effect.fnUntraced(function* ({ argv }) {
+    const builtin = effectSleep(argv)
+    if (builtin) return yield* Effect.as(builtin, { program: "sleep", status: 0, signal: null })
     const manager = yield* ProcessManager
     const cwd = yield* currentDirectory
     // Interrupting the command closes the scope, which stops the process.
@@ -66,6 +90,11 @@ export const exec = Command.stream({
   // The process lives in the stream's scope: ending the stream early, for
   // example with take, stops it.
   stream: ({ argv }) => Stream.unwrap(Effect.gen(function* () {
+    const builtin = effectSleep(argv)
+    if (builtin) {
+      yield* builtin
+      return Stream.empty
+    }
     const manager = yield* ProcessManager
     const child = yield* manager.spawn(argv, { cwd: yield* currentDirectory, output: "pipe" })
     const tagged = (source: "stdout" | "stderr", output: typeof child.stdout) =>

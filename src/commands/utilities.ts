@@ -1,14 +1,14 @@
 import { Effect, Option, Schema } from "effect"
 import * as fs from "node:fs/promises"
 import * as Command from "../command"
-import { attempt, FileSystemError, InputError } from "../errors"
+import { attempt, FileSystemError } from "../errors"
 import { Power } from "../pid1"
 import { home, seed } from "../playground"
 import { Session } from "../session"
 import { uname } from "./kernel"
 import { free, uptime } from "./proc"
 import { fibers, services } from "./services"
-import { PowerError } from "./system"
+import { PowerError, sleep } from "./system"
 
 const text = <const Name extends string>(name: Name, description: string, read: () => string,
   capabilities: Command.Capability[] = []) => Command.make({
@@ -31,18 +31,6 @@ const history = Command.make({
   input: Command.NoInput, output: Schema.Array(Schema.Struct({ index: Schema.Int, line: Schema.String })),
   error: Schema.Never, capabilities: ["terminal"],
   execute: () => Effect.map(Session, session => session.history.map((line, i) => ({ index: i + 1, line })))
-})
-
-const sleep = Command.make({
-  name: "sleep", description: "Wait for a duration such as 2, 500ms, 5s or 1m",
-  input: Schema.Struct({ duration: Schema.String }), arguments: { positional: ["duration"] },
-  error: InputError, output: Schema.Void,
-  execute: ({ duration }) => {
-    const match = /^(\d+(?:\.\d+)?)(ms|s|m|h)?$/.exec(duration)
-    const ms = match && Number(match[1]) * ({ ms: 1, s: 1000, m: 60000, h: 3600000 }[match[2] ?? "s"] ?? 1000)
-    return ms !== null && ms <= 2147483647 ? Effect.sleep(ms)
-      : Effect.fail(new InputError({ command: "sleep", message: "expected a duration such as 2s" }))
-  }
 })
 
 const reset = Command.make({

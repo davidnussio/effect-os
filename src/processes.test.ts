@@ -155,3 +155,30 @@ test("kill signals processes and refuses PID 1 and bad targets", async () => {
   expect(await failure("kill #3 TERM")).toBe("fibers are interrupted, not signalled; leave out the signal")
   expect(await failure("kill #3")).toBe("fibers are tracked only by PID 1")
 })
+
+test("exec sleep and run sleep wait with the Effect command, without a process", async () => {
+  const spawned: Array<ReadonlyArray<string>> = []
+  const manager = ProcessManager.of({ spawn: argv => {
+    spawned.push(argv)
+    return Effect.die("no process expected")
+  } })
+  const layer = Layer.mergeAll(sessionLayer(directory), Procfs.layer(), Layer.succeed(ProcessManager, manager))
+  const line = (text: string) => Effect.result(execute(commands, text)).pipe(Effect.provide(layer))
+  const started = Date.now()
+  const exec = await Effect.runPromise(line("exec sleep 120ms"))
+  const run = await Effect.runPromise(line("run sleep 0.05"))
+  expect(Date.now() - started).toBeGreaterThanOrEqual(160)
+  expect(exec._tag).toBe("Success")
+  expect(run).toMatchObject({ _tag: "Success" })
+  expect(String(run._tag === "Success" && run.success)).toContain("sleep")
+  const bad = await Effect.runPromise(line("exec sleep soon"))
+  expect(bad).toMatchObject({ _tag: "Failure", failure: { _tag: "SpawnError", program: "sleep" } })
+  expect(spawned).toEqual([])
+
+  // Interrupting the command interrupts the wait.
+  const fiber = Effect.runFork(line("exec sleep 60"))
+  await Bun.sleep(20)
+  const before = Date.now()
+  await Effect.runPromise(Fiber.interrupt(fiber))
+  expect(Date.now() - before).toBeLessThan(100)
+})
