@@ -17,8 +17,9 @@ const { values } = parseArgs({
     script: { type: "string", multiple: true }
   }
 })
-// Files come from this directory, then build/web, then build/web-test.
-const roots = [import.meta.dir + "/", import.meta.dir + "/../../build/web/", import.meta.dir + "/../../build/web-test/"]
+// Files come from this directory, then build/web (or EFFECTOS_WEB_DIR), then build/web-test.
+const web = process.env.EFFECTOS_WEB_DIR ? process.env.EFFECTOS_WEB_DIR.replace(/\/?$/, "/") : import.meta.dir + "/../../build/web/"
+const roots = [import.meta.dir + "/", web, import.meta.dir + "/../../build/web-test/"]
 const root = roots[0]
 const server = Bun.serve({
   port: 0,
