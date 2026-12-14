@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect"
 import * as fs from "node:fs/promises"
+import { basename, dirname, join } from "node:path"
 import * as Command from "../command"
 import { attempt, FileSystemError, InputError } from "../errors"
 import { resolvePath } from "../session"
@@ -16,6 +17,26 @@ const read = (path: string) => attempt(path, async () => {
   if (text.includes("\0")) throw new Error("Binary file")
   return text
 })
+
+// Changes go to a temporary file beside the target, which then replaces it
+// by rename: a failed or interrupted save leaves the original intact. The
+// scope owns the temporary file, so it is removed whatever happens, and the
+// release has nothing left to remove after the rename.
+const write = (path: string, text: string) => Effect.gen(function* () {
+  const target = yield* attempt(path, () => fs.realpath(path).catch(e => e.code === "ENOENT" ? path : Promise.reject(e)))
+  const mode = yield* attempt(path, () => fs.stat(target).then(info => info.mode & 0o7777, () => 0o644))
+  const temp = join(dirname(target), `.${basename(target)}.${process.pid}-${Date.now().toString(36)}.edit`)
+  const file = yield* Effect.acquireRelease(
+    attempt(temp, () => fs.open(temp, "wx", mode)),
+    file => Effect.promise(() => file.close().catch(() => {}).then(() => fs.unlink(temp)).catch(() => {}))
+  )
+  yield* attempt(temp, async () => {
+    await file.writeFile(text)
+    await file.sync()
+    await file.close()
+  })
+  yield* attempt(path, () => fs.rename(temp, target))
+}).pipe(Effect.scoped)
 
 const title = (screen: Screen, path: string, dirty: boolean) => {
   const prefix = screen.width >= 44 ? " EffectOS Editor   " : ""
@@ -108,7 +129,7 @@ export const editor = (screen: Screen, path: string) => Effect.gen(function* () 
     if (mode === "quit" && key === "d") return
     if (key === "\x13" || (mode === "quit" && key === "s")) {
       const text = lines.map(row => row.join("")).join("\n")
-      const result = yield* Effect.result(attempt(path, () => fs.writeFile(path, text)))
+      const result = yield* Effect.result(write(path, text))
       if (result._tag === "Failure") status = result.failure.message
       else {
         saved = text

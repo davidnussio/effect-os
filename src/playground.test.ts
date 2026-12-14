@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test"
 import { Effect, Layer } from "effect"
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
+import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { commands } from "./commands"
 import { editor } from "./commands/editor"
@@ -202,6 +203,34 @@ test("the editor inserts, deletes, saves and reports the cursor", () => withHome
   expect(frames.at(-2)).toContain("Modified")
   expect(frames.at(-1)).not.toContain("Modified")
   expect(frames.at(-1)).toContain("Ln 2, Col 2")
+}))
+
+test("the editor saves through a temporary file it always removes", () => withHome(async root => {
+  const dir = join(root, "playground")
+  const target = join(dir, "target.txt")
+  await writeFile(target, "old")
+  await chmod(target, 0o600)
+  await symlink("target.txt", join(dir, "link.txt"))
+
+  // Through a link: the target changes, the link stays, the mode is kept.
+  const edit = fakeScreen(["!", keys.save, keys.exit])
+  await Effect.runPromise(editor(edit.screen, join(dir, "link.txt")))
+  expect(await readFile(target, "utf8")).toBe("!old")
+  expect((await lstat(join(dir, "link.txt"))).isSymbolicLink()).toBe(true)
+  expect((await stat(target)).mode & 0o777).toBe(0o600)
+  expect((await readdir(dir)).sort()).toEqual(["link.txt", "target.txt"])
+
+  // A failed rename (the target became a directory) leaves no temporary file.
+  const blocked = join(dir, "blocked")
+  const failing = fakeScreen(["x", keys.save, keys.exit, "d"])
+  const read = failing.screen.read
+  const screen = { ...failing.screen, read: () => Effect.suspend(() => {
+    if (failing.pending[0] === keys.save) mkdirSync(join(blocked, "inside"), { recursive: true })
+    return read()
+  }) }
+  await Effect.runPromise(editor(screen, blocked))
+  expect(failing.frames.some(frame => /EISDIR|ENOTEMPTY|EEXIST|directory/i.test(frame))).toBe(true)
+  expect((await readdir(dir)).sort()).toEqual(["blocked", "link.txt", "target.txt"])
 }))
 
 test("the editor finds text and asks before discarding changes", () => withHome(async root => {
