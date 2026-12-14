@@ -33,7 +33,8 @@ curl http://localhost:8080/users.json | from-json | filter active = true
 
 - **Files:** `echo`, `>`, `>>`, `touch`, `mkdir`, `rm`, `cp`, `mv`, `ln`, `find`, `tree`, `du`, `df`, `stat`, `grep`, `head`, `tail -f`, `wc`, `less`, `diff`, `base64` and `sha256sum`.
 - **Data:** `open` reads JSON and CSV as rows and `from-json` decodes the text of another command. Their fields come from the data, and the pipeline is still checked before it runs. The stages `count`, `sum`, `avg`, `group-by`, `unique`, `reverse`, `skip` and `describe` work on every command, and `save` or `>` writes the result.
-- **Full screen** — `edit` fills the terminal and adapts when you resize it. Use Ctrl+F to search, Ctrl+S to save and Ctrl+X to exit. It highlights TypeScript and JSON. `top`, `watch`, `snake` and `matrix` use the same terminal service.
+- **Full screen** — `edit` fills the terminal and adapts when you resize it. Use Ctrl+F to search, Ctrl+S to save and Ctrl+X to exit. It highlights TypeScript and JSON, and saves through a temporary file that replaces the original, so a failed save leaves it intact. `top`, `watch`, `snake` and `matrix` use the same terminal service.
+- **Fibers:** `fiber-tree` starts a tree of real fibers, each forked into its parent's scope. Interrupt one with `k` or make it fail with `f`: its children close first, then the fiber itself, while its siblings keep running.
 - **Network:** `ping`, `nslookup`, `curl`, `ss`, `hostname` and `serve`, a static web server for the current directory that stops with its job.
 - **System:** `fastfetch`, `history`, `date`, `whoami`, `id`, `env`, `sleep`, `man`, `which`, `cal`, `fortune`, `cowsay`, `colors`, `benchmark`, `reboot` and `reset-demo`.
 
@@ -97,7 +98,7 @@ The image's command line is `console=tty0 rdinit=/init hostname=effectos quiet e
 - The keyboard is the laptop's built-in PS/2 keyboard, with the US layout. On another layout, `|`, `>` and `-` are where the US layout has them. USB keyboards do not work, because the image has no USB drivers.
 - The network is loopback only. The image has no driver for the laptop's Wi-Fi.
 - The system runs from RAM and ships no storage driver, so it cannot read or change the PC's disk, and the stick can be removed once the prompt is up. `poweroff` turns the PC off.
-- `edit` fills the screen. `top`, `less`, `watch`, `snake` and `matrix` use 80 × 24 characters in its top left corner.
+- `edit` fills the screen. `top`, `less`, `watch`, `fiber-tree`, `snake` and `matrix` use 80 × 24 characters in its top left corner.
 
 To try the x86_64 build on a Mac, where QEMU emulates the processor in software:
 

@@ -10,6 +10,7 @@ import { save } from "./save"
 import { netCommands } from "./net-tools"
 import { screens } from "./screens"
 import { fileScreens } from "./editor"
+import { fiberTree } from "./fiber-tree"
 import { tour } from "./tour"
 import { utilities } from "./utilities"
 import { ip, mount, uname } from "./kernel"
@@ -39,7 +40,8 @@ const examples: Record<string, string> = {
   exec: "exec helper count | take 5", schedule: 'schedule tick 10s "uptime | text"',
   "reset-demo": "reset-demo", tour: "tour 1", sleep: "sleep 2s &", less: "less ~/README.md",
   cp: "cp welcome.txt playground/", mv: "mv playground/hello.txt playground/note.txt",
-  ln: "ln -s ../welcome.txt playground/link", mkdir: "mkdir -p playground/a/b"
+  ln: "ln -s ../welcome.txt playground/link", mkdir: "mkdir -p playground/a/b",
+  "fiber-tree": "fiber-tree   then select a service and press k"
 }
 const describe = (command: Command.AnyCommand, detail: boolean) => ({
   name: command.name, usage: Command.usage(command),
@@ -86,5 +88,5 @@ export const commands = Command.registry(
   ls, cd, cat, pwd, ...fileCommands, open, save,
   ps, fibers, free, uptime, uname, mount, ip, services, logs, traces, metrics, config,
   pid, run, exec, jobs, fg, kill, schedules, schedule, unschedule,
-  ...netCommands, ...utilities, ...screens, ...fileScreens, tour, which, man, help, poweroff
+  ...netCommands, ...utilities, ...screens, fiberTree, ...fileScreens, tour, which, man, help, poweroff
 )

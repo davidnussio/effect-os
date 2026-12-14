@@ -249,12 +249,15 @@ edit documents/todo.txt
 less README.md
 top
 watch "ps | sort residentBytes desc | take 5"
+fiber-tree
 snake
 matrix
 ```
 
 - In `edit`: frecce per muoversi, **Ctrl+S** salva, **Ctrl+F** cerca, **Ctrl+X** esce e chiede conferma se ci sono modifiche. I file `.ts`, `.js` e `.json` sono colorati.
-- `top`, `watch`, `less`, `snake` e `matrix` si chiudono con `q`.
+- `edit` scrive le modifiche in un file temporaneo accanto all'originale e lo rinomina al suo posto. `Effect.acquireRelease` lo cancella se il salvataggio fallisce o viene interrotto.
+- `fiber-tree` avvia un albero di fiber veri: ognuno forka i figli nel proprio scope. Con le frecce si sceglie un fiber, **k** lo interrompe, **f** lo fa fallire, **n** gli aggiunge un figlio, **r** riparte. Quando un fiber finisce, lo scope interrompe i figli e il fiber si chiude solo dopo di loro; i fratelli continuano.
+- `top`, `watch`, `less`, `fiber-tree`, `snake` e `matrix` si chiudono con `q`.
 
 Un server web dentro il guest:
 
