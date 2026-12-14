@@ -17,3 +17,11 @@ Module.arguments = [
 ]
 Module.locateFile = path => image + path
 Module.mainScriptUrlOrBlob = image + "out.js"
+
+// load.js starts downloading the system image as soon as it loads, and
+// reports a failure by throwing in an event handler. Keep it for the page.
+addEventListener("error", event => {
+  if (!String(event.message).includes("NetworkError for:")) return
+  Module.downloadError = event.error ?? new Error(event.message)
+  Module.onDownloadError?.(Module.downloadError)
+})

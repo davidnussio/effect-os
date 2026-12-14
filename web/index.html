@@ -152,10 +152,38 @@ cd effect-os
     })
     if (text) status.textContent = text
   }
-  const fail = error => {
-    machine.dataset.state = "failed"
-    status.textContent = `The emulator did not start: ${error?.message ?? error}`
+  // A download can break once for a passing reason, as in a browser that is
+  // still starting. Reload one time before reporting it; a second failure
+  // in this tab is shown.
+  const retried = "effectos.retried"
+  const store = {
+    get: () => { try { return sessionStorage.getItem(retried) } catch { return "1" } },
+    set: () => { try { sessionStorage.setItem(retried, "1") } catch {} },
+    clear: () => { try { sessionStorage.removeItem(retried) } catch {} }
   }
+  let failed = false
+  const fail = error => {
+    if (failed) return
+    failed = true
+    const message = error?.message ?? String(error)
+    // fetch rejects with a TypeError, load.js throws "NetworkError for: <url>",
+    // and out.js aborts when the WebAssembly download breaks halfway.
+    const network = error instanceof TypeError || /NetworkError|fetching of the wasm failed/.test(message)
+    if (network && crossOriginIsolated && !store.get()) {
+      store.set()
+      status.textContent = "The download was interrupted. Trying again…"
+      setTimeout(() => location.reload(), 1500)
+      return
+    }
+    store.clear()
+    machine.dataset.state = "failed"
+    status.textContent = network ? "The emulator did not start: a download failed. Reload the page to try again."
+      : `The emulator did not start: ${message}`
+  }
+  // effectos-module.js records a failed download of the system image, which
+  // can happen before this module runs.
+  Module.onDownloadError = fail
+  if (Module.downloadError) fail(Module.downloadError)
 
   const cols = 120
   // The columns are fixed, so the type size follows the width down to a
@@ -210,7 +238,7 @@ cd effect-os
   const started = performance.now()
   let stage = 0
   const watch = setInterval(() => {
-    if (machine.dataset.state === "failed") return clearInterval(watch)
+    if (failed) return clearInterval(watch)
     // cursorY counts from the top of the viewport, getLine from the top of the scrollback.
     const buffer = xterm.buffer.active
     const text = buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString() ?? ""
@@ -222,6 +250,7 @@ cd effect-os
       clearInterval(watch)
       setStage(4, `Ready in ${((performance.now() - started) / 1000).toFixed(0)} s. Type at the prompt.`)
       machine.dataset.state = "ready"
+      store.clear()
       buttons.forEach(button => { button.disabled = false })
     }
   }, 250)
