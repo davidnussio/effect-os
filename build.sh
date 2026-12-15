@@ -20,8 +20,8 @@ case $arch in
     bun_target=bun-linux-arm64-musl
     apk_suffix=
     kernel=vmlinuz-virt
-    kernel_apk=linux-virt-7.3.7-r1.apk
-    release=7.3.7-1-virt
+    kernel_apk=linux-virt-7.3.9-r0.apk
+    release=7.3.9-0-virt
     modules=(net/core/failover drivers/net/net_failover drivers/net/virtio_net)
     ;;
   x86_64)
@@ -30,8 +30,8 @@ case $arch in
     bun_target=bun-linux-x64-musl
     apk_suffix=-x86_64
     kernel=vmlinuz-lts
-    kernel_apk=linux-lts-7.3.8-r0-x86_64.apk
-    release=7.3.8-0-lts
+    kernel_apk=linux-lts-7.3.9-r0-x86_64.apk
+    release=7.3.9-0-lts
     # Alpine's lts kernel has the whole virtio stack as modules.
     modules=(
       drivers/virtio/virtio_ring drivers/virtio/virtio
@@ -149,12 +149,9 @@ cp scripts/effectos.conf "$root/etc/effectos.conf"
 ' > "$work/initramfs.cpio.gz"
 
 artifacts=("$kernel" initramfs.cpio.gz)
-if [[ $arch == aarch64 ]]; then
-  cp "$cache/vmlinuz-virt-7.3.7-1" "$work/$kernel"
-else
-  # The package holds the kernel that its modules were built for.
-  tar -xOf "$cache/$kernel_apk" boot/vmlinuz-lts > "$work/$kernel"
-
+# The package holds the kernel that its modules were built for.
+tar -xOf "$cache/$kernel_apk" "boot/$kernel" > "$work/$kernel"
+if [[ $arch == x86_64 ]]; then
   # A real machine has no launcher to pass the kernel, the initramfs and a
   # command line. systemd's EFI stub carries all three in one executable,
   # which the firmware starts from a USB stick. The console is the screen,

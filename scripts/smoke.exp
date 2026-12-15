@@ -14,8 +14,8 @@ cd [file join [file dirname [info script]] ..]
 set mode [expr {$argv eq "" ? "release" : $argv}]
 set arch [expr {[info exists env(EFFECTOS_ARCH)] ? $env(EFFECTOS_ARCH) : "aarch64"}]
 switch -- $arch {
-  aarch64 { set out build; set kernel_release 7.3.7-1-virt; set seconds 60 }
-  x86_64 { set out build/x86_64; set kernel_release 7.3.8-0-lts; set seconds 300 }
+  aarch64 { set out build; set kernel_release 7.3.9-0-virt; set seconds 60 }
+  x86_64 { set out build/x86_64; set kernel_release 7.3.9-0-lts; set seconds 300 }
   default { puts stderr "Unknown EFFECTOS_ARCH: $arch"; exit 2 }
 }
 array set transcripts {

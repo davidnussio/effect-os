@@ -1,14 +1,13 @@
 # sha256  architecture (or any)  cache filename  source URL
 3cc2bab367e185cdfb27501c4b30b1b0653c28d9f73df8dc91488e66ece5fa6b  any  zig-aarch64-macos-0.15.2.tar.xz  https://ziglang.org/download/0.15.2/zig-aarch64-macos-0.15.2.tar.xz
-fac19d8a244a8bf921081ff993c299220f9eafe2410343cc9c217a745eeeaa43  aarch64  vmlinuz-virt-7.3.7-1  https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/aarch64/netboot-3.25.0/vmlinuz-virt
 1940044c6e276d36caa76b930eed6b091509c0e016c8bad63ca7f39937bc25ec  aarch64  musl-1.2.6-r7.apk  https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/musl-1.2.6-r7.apk
 d6f0e4e381dc6b91d80d5d9b4754737d31b91397e708a02709eb4bec4fc0c30d  aarch64  libgcc-15.2.0-r9.apk  https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/libgcc-15.2.0-r9.apk
 c43039a3fcb19da9d81497b1a6143e77815ad84ec473ca3b63e11de5d8704775  aarch64  libstdc++-15.2.0-r9.apk  https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/libstdc++-15.2.0-r9.apk
 d655765d3a0c0fdf707e27c7aa1a4f2c84f1bbc1f759db7e6e3d3c5be414396c  aarch64  bun-linux-aarch64-musl-1.4.5.zip  https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-aarch64-musl.zip
-491bd55ac77d82c9e35ab04e429d868d6ae107d1b609c172c655433e98083d76  aarch64  linux-virt-7.3.7-r1.apk  https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/linux-virt-7.3.7-r1.apk
+252f96d434c05945501f4b55ede97b0160030dbd8ce9f177bfb5cf4fb1d2b8a5  aarch64  linux-virt-7.3.9-r0.apk  https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/linux-virt-7.3.9-r0.apk
 0edad905e671af26699520066eef10cb49d07345fe4d9752c16aa1219f9cd664  x86_64  musl-1.2.6-r7-x86_64.apk  https://dl-cdn.alpinelinux.org/alpine/v3.25/main/x86_64/musl-1.2.6-r7.apk
 fa47fc50c5b1e8d99a4419203b64042d8c022e2d51d53c3770e3931a0ee68c16  x86_64  libgcc-15.2.0-r9-x86_64.apk  https://dl-cdn.alpinelinux.org/alpine/v3.25/main/x86_64/libgcc-15.2.0-r9.apk
 f4929ec367086be137ccf13149faae1675e3a6d5affaa9ed3bb21d8202c3f37f  x86_64  libstdc++-15.2.0-r9-x86_64.apk  https://dl-cdn.alpinelinux.org/alpine/v3.25/main/x86_64/libstdc++-15.2.0-r9.apk
 9b6bdba1fa0914b6adfe48e4438212e2c106d9199b77ba642a9b8a3968a49a59  x86_64  bun-linux-x64-musl-1.4.5.zip  https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-x64-musl.zip
-d7cf97229ea0199b9d98a0ef7a9f783a5f94486d8ce5f6814791f2cee4950b7a  x86_64  linux-lts-7.3.8-r0-x86_64.apk  https://dl-cdn.alpinelinux.org/alpine/v3.25/main/x86_64/linux-lts-7.3.8-r0.apk
+074fa4696fb349175db25f440011e0aedf92dcf4be37e035b8fd0a6825e557f2  x86_64  linux-lts-7.3.9-r0-x86_64.apk  https://dl-cdn.alpinelinux.org/alpine/v3.25/main/x86_64/linux-lts-7.3.9-r0.apk
 87a6c56b40b650734cb4c49918f37a4c9b75c2abe3f8f8d4f5bd9563afa032b7  x86_64  systemd-efistub-262.2-r0-x86_64.apk  https://dl-cdn.alpinelinux.org/alpine/v3.25/main/x86_64/systemd-efistub-262.2-r0.apk
