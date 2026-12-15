@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import { interrupt, plant, rows } from "./commands/fiber-tree"
+import { makeTraceBuffer } from "./traces"
 
 const settle = Effect.sleep(60)
 const options = { fanout: [2, 2], tick: () => 5, closing: 0 }
@@ -43,4 +44,30 @@ test("closing the scope that owns the root closes every fiber", async () => {
   await Effect.runPromise(Effect.scoped(start))
   expect(forest.nodes().every(n => n.state === "closed")).toBe(true)
   expect(rows(forest, Date.now()).map(row => row.branch + row.text.split(" ").slice(0, 2).join(" ")).join("\n")).toMatch(/^○ #\d+\n├─ ○ #\d+\n│  ├─ ○/)
+})
+
+test("each fiber has a span under its parent's, with the end it had", async () => {
+  const { tracer, buffer } = makeTraceBuffer(100)
+  const { forest, start } = plant(options)
+  const spans = await Effect.runPromise(Effect.gen(function* () {
+    yield* Effect.scoped(Effect.gen(function* () {
+      yield* start
+      forest.root.children[1]!.crash = true
+      yield* settle
+    }))
+    return yield* buffer.spans
+  }).pipe(Effect.withTracer(tracer)))
+  expect(spans).toHaveLength(7)
+  const [http, database] = forest.root.children
+  const spanOf = (node: typeof http) => spans.find(span => span.name === `fiber ${node!.name}`)!
+  const root = spanOf(forest.root)
+  expect(root.parent).toBeNull()
+  for (const service of [http, database]) {
+    expect(spanOf(service)).toMatchObject({ trace: root.trace, parent: root.span })
+    for (const worker of service!.children) expect(spanOf(worker).parent).toBe(spanOf(service).span)
+  }
+  expect(spanOf(database)).toMatchObject({ status: "failed", error: "database crashed" })
+  expect(spanOf(http).status).toBe("interrupted")
+  // A parent's span ends only after its children's.
+  expect(spans.at(-1)!.span).toBe(root.span)
 })

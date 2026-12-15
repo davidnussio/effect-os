@@ -112,7 +112,12 @@ export const plant = (options: Options = defaults) => {
       if (options.closing) yield* Effect.sleep(options.closing)
       self.state = "closed"
       log(`${self.id} ${self.name} closed` + (self.children.length ? " after its children" : ""))
-    }))
+      yield* Effect.annotateCurrentSpan("fiber", self.id)
+    })),
+    // One span per node for its whole life. A child forks inside its
+    // parent's span, so `traces` shows the tree; a span is recorded when it
+    // ends, so a node appears there once it is closed.
+    Effect.withSpan(`fiber ${self.name}`)
   )
 
   const start = Effect.gen(function* () {
