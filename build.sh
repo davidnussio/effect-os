@@ -110,8 +110,23 @@ cp -R src package.json bun.lock tsconfig.json "$work/project/"
 (
   cd "$work/project"
   bun install --frozen-lockfile --ignore-scripts
-  bun build src/init.ts --compile --target="$bun_target" \
-    --compile-executable-path="$runtime" --outfile="$root/init"
+  if [[ -n ${EFFECTOS_AOT_BUN:-} ]]; then
+    # Experimental: compile init to machine code with `bun compile`. It only
+    # builds for the platform it runs on, so it runs in an Alpine arm64
+    # container, with EFFECTOS_AOT_BUN the bun-linux-aarch64-musl executable
+    # of a Bun that has it. The executable carries that Bun's runtime.
+    if [[ $arch != aarch64 ]]; then
+      echo "EFFECTOS_AOT_BUN only builds aarch64." >&2
+      exit 1
+    fi
+    docker run --rm --platform linux/arm64 \
+      -v "$work/project:/project" -v "$EFFECTOS_AOT_BUN:/usr/local/bin/bun:ro" -v "$root:/rootfs" \
+      -w /project alpine:3.25 \
+      sh -c 'apk add -q libstdc++ libgcc && bun compile src/init.ts --outfile /rootfs/init'
+  else
+    bun build src/init.ts --compile --target="$bun_target" \
+      --compile-executable-path="$runtime" --outfile="$root/init"
+  fi
 )
 
 printf '%s\n' 'NAME="EffectOS"' 'VERSION="0.6.1-dev"' > "$root/etc/os-release"
